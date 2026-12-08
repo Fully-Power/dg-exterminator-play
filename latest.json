@@ -1,10 +1,10 @@
 {
-    "version":  "0.59",
-    "updatedAt":  "2026-12-08 14:04:30",
-    "changelog":  "v0.59: 修复客机平移僵硬动画(关闭attach态ReplicateMovement+观战16ms同步)、修复X+1~8嘲讽与空挥/投掷蒙太奇8/6参全员同步、优化左键2D双朝向抓捕手感与抖动容差、修复客机T键手电筒、新增K键获胜/撤离结算探针",
+    "version":  "0.60",
+    "updatedAt":  "2026-12-08 14:17:36",
+    "changelog":  "",
     "scriptsPath":  "dist/scripts_latest.zip",
-    "scriptsSha256":  "7657D7AB05167BF4636A36004BC14F6555D04E41ABC31386663ACCDC2EB443DD",
-    "scriptsSizeBytes":  84801,
+    "scriptsSha256":  "4FCAEA08DD91E0CE6F1B27857F82E18F2507C7525657F01C161BF335B9AD5919",
+    "scriptsSizeBytes":  87860,
     "baseMode":  "chunks",
     "baseUrl":  "",
     "baseParts":  [
