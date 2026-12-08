@@ -1,10 +1,10 @@
 {
-    "version":  "0.67",
-    "updatedAt":  "2026-12-08 19:34:59",
+    "version":  "0.68",
+    "updatedAt":  "2026-12-08 20:19:37",
     "changelog":  "",
     "scriptsPath":  "dist/scripts_latest.zip",
-    "scriptsSha256":  "98A92217F3FB24102BBA84DA1DB5BC0E5B131449A1B0261C9A0766F40F5E130E",
-    "scriptsSizeBytes":  116000,
+    "scriptsSha256":  "CCCA7CF9B26F0B8195C922BF3BFE47A751A150E78D344BE7E7D7C17247638C18",
+    "scriptsSizeBytes":  121770,
     "baseMode":  "chunks",
     "baseUrl":  "",
     "baseParts":  [
