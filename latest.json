@@ -1,0 +1,25 @@
+{
+    "version":  "0.58",
+    "updatedAt":  "2026-12-08 12:53:43",
+    "changelog":  "v0.58: 修复踹开门与双端多人门人数缩放，修复5个联机与真时间计时Bug",
+    "scriptsPath":  "dist/scripts_latest.zip",
+    "scriptsSha256":  "FCF1DEA5E62CDAD9BFFA29E75F318595CDFEB8EF722A04A1AA78551CB3EF5A77",
+    "scriptsSizeBytes":  82099,
+    "baseMode":  "chunks",
+    "baseUrl":  "",
+    "baseParts":  [
+                      "dist/base_parts/ue4ss_base.part01",
+                      "dist/base_parts/ue4ss_base.part02",
+                      "dist/base_parts/ue4ss_base.part03",
+                      "dist/base_parts/ue4ss_base.part04",
+                      "dist/base_parts/ue4ss_base.part05",
+                      "dist/base_parts/ue4ss_base.part06",
+                      "dist/base_parts/ue4ss_base.part07",
+                      "dist/base_parts/ue4ss_base.part08",
+                      "dist/base_parts/ue4ss_base.part09",
+                      "dist/base_parts/ue4ss_base.part10",
+                      "dist/base_parts/ue4ss_base.part11"
+                  ],
+    "baseSha256":  "B627D09950E59A7647856D65828305B35E2952D901817231CF89013477DEBD05",
+    "baseSizeBytes":  8738705
+}
