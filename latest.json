@@ -1,10 +1,10 @@
 {
     "version":  "0.69",
-    "updatedAt":  "2026-12-08 20:29:57",
-    "changelog":  "",
+    "updatedAt":  "2026-12-08 20:46:14",
+    "changelog":  "v0.69: 合并 v0.69-test（客机攻击动画本地预测与进度对齐、技能包携带客机镜头朝向、远程延迟距离补偿、clientReady 版本握手提示、硬换图后 EnhancedInput 左键补回）并补全退出/换图状态清理与静态校验",
     "scriptsPath":  "dist/scripts_latest.zip",
-    "scriptsSha256":  "AB56F7EC545E294A41B684CECC4993EECB387DA117946F5D4A33E5BD8F938B29",
-    "scriptsSizeBytes":  125918,
+    "scriptsSha256":  "8CA581834BEF8EE3F4458971C27D9923FE525808BF448B8F92D418402FFF8F8A",
+    "scriptsSizeBytes":  126388,
     "baseMode":  "chunks",
     "baseUrl":  "",
     "baseParts":  [
