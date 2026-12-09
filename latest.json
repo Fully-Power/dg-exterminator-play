@@ -1,10 +1,10 @@
 {
-    "version":  "0.90",
-    "updatedAt":  "2026-12-09 22:35:52",
-    "changelog":  "v0.90: 修复客机灭杀员投掷被扑脸/眩晕打断后手部失步导致按Q永久无法拾取的问题；同步拾取验真、自动清理卡死Throwing标志并过滤销毁态及不可拾取道具。",
+    "version":  "0.91",
+    "updatedAt":  "2026-12-09 22:56:57",
+    "changelog":  "v0.91: 合并正式版v0.90（投掷被打断手部防失步与拾取验真）+ 全13张正式图有效地图全貌电影运镜巡礼（47段精调路线、自动连播、空格切镜、封闭室内图警报大厅慢推，彻底告别看虚空）",
     "scriptsPath":  "dist/scripts_latest.zip",
-    "scriptsSha256":  "126064A85319A831D723DD02B7B430EB1C0901A9F59F0DD490FE1B36E97460F8",
-    "scriptsSizeBytes":  170799,
+    "scriptsSha256":  "476B8C918E112667C9B8FB62EFE621E3F426478B416AAA3B8E2591C550CAE369",
+    "scriptsSizeBytes":  175541,
     "baseMode":  "chunks",
     "baseUrl":  "",
     "baseParts":  [
