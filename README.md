@@ -1,39 +1,46 @@
-# dg-exterminator-play
+# DGExterminatorPlay — 联机灭杀员独立插件 (v0.30)
 
-#### 介绍
-{**以下是 Gitee 平台说明，您可以替换此简介**
-Gitee 是 OSCHINA 推出的基于 Git 的代码托管平台（同时支持 SVN）。专为开发者提供稳定、高效、安全的云端软件开发协作平台
-无论是个人、团队、或是企业，都能够用 Gitee 实现代码托管、项目管理、协作开发。企业项目请看 [https://gitee.com/enterprises](https://gitee.com/enterprises)}
+完全独立于 `DGLocalControls` / `DGControls` 的 UE4SS Lua 插件，可在 `mods.txt` 中单独启用或关闭。
+**房主与想当灭杀员的朋友安装同一份插件**：插件自动区分房主与客机身份——灭杀员到达关卡时随机抽选一名玩家成为灭杀员，且灭杀员玩家视角自动屏蔽其余浣熊的位置、名字和透视描边。
 
-#### 软件架构
-软件架构说明
+## 安装与开关
 
+1. 将整个 `DGExterminatorPlay` 文件夹放进游戏目录：
+   `RaccoonGame\Binaries\Win64\ue4ss\Mods\DGExterminatorPlay\`
+2. 在 `Mods\mods.txt` 中启用：
+   ```
+   DGExterminatorPlay : 1
+   ```
+   （与 `DGLocalControls : 1` 互相独立，可单独开关。）
 
-#### 安装教程
+## 核心特性（v0.30）
 
-1.  xxxx
-2.  xxxx
-3.  xxxx
+- **到场自动随机抽人**：在任务地图检测到灭杀员到达后（等待约 3 秒让全员与下车动画就绪），从房主和全部队友中随机抽取 1 人接管灭杀员（可在 `config.lua` 中把 `autoRandomOnArrival` 设为 `false` 改为纯手动 `P` 接管）。
+- **房主/客机自适应**：不管抽到房主还是客机，当选者本地都能正常移动、抬高镜头、隐藏自身浣熊、防爬墙，并可直接按全套技能键（客机通过游戏原生网络通道发往房主执行）。
+- **灭杀员盲眼模式**：成为灭杀员期间，本机自动屏蔽其余浣熊的头顶名字、穿墙透视描边和屏幕标点/求救指示；正常视线看到浣熊模型仍可追击抓捕，退出后自动恢复。
 
-#### 使用说明
+## 按键说明（仅房主管理）
 
-1.  xxxx
-2.  xxxx
-3.  xxxx
+| 按键 | 功能 | 说明 |
+| --- | --- | --- |
+| **O** | 切换目标玩家 | 在房主 / 客机队友之间切换 |
+| **P** | 手动接管 / 退出灭杀员 | 强制接管当前选中玩家或立即恢复所有人 |
+| **L** | 切换目标灭杀员 | 在多个 `BP_Exterminator_C` 之间切换 |
+| **K** | 扫描灭杀员信息 | 将参数与组件信息写入 `UE4SS.log` |
+| **J** | 切换同步模式 | 在 `hybrid`（推荐，默认）和 `attach` 间切换 |
+| **U** | 紧急恢复全部原状 | 立即释放控制 |
 
-#### 参与贡献
+## 按键说明（灭杀员玩家操作 — 房主与客机通用）
 
-1.  Fork 本仓库
-2.  新建 Feat_xxx 分支
-3.  提交代码
-4.  新建 Pull Request
+| 按键 | 功能 | 说明 |
+| --- | --- | --- |
+| **I** | 抓捕 / 攻击 / 入笼 | 攻击 4m 内最近浣熊；手里扛着浣熊时在笼子附近触发入笼；无人时空挥 |
+| **H** | 手动踢击 | 踢开障碍或踢飞面前浣熊（平时自动踢已关闭） |
+| **Q** | 捡起附近物品 / 入笼 | 空手时捡起附近物理道具；扛着浣熊时交由原生 AI 放进笼子 |
+| **Y** | 扔出手里物品 | 投掷当前持有的地图真实道具（无无限刷物） |
+| **T** | 开关手电筒 | 切换灭杀员手电筒 |
+| **G** | 暴怒 / 挣脱 | 暴怒吼叫，被浣熊扑背时可挣脱 |
 
+## 控制台命令（备选）
 
-#### 特技
-
-1.  使用 Readme\_XXX.md 来支持不同的语言，例如 Readme\_en.md, Readme\_zh.md
-2.  Gitee 官方博客 [blog.gitee.com](https://blog.gitee.com)
-3.  你可以 [https://gitee.com/explore](https://gitee.com/explore) 这个地址来了解 Gitee 上的优秀开源项目
-4.  [GVP](https://gitee.com/gvp) 全称是 Gitee 最有价值开源项目，是综合评定出的优秀开源项目
-5.  Gitee 官方提供的使用手册 [https://gitee.com/help](https://gitee.com/help)
-6.  Gitee 封面人物是一档用来展示 Gitee 会员风采的栏目 [https://gitee.com/gitee-stars/](https://gitee.com/gitee-stars/)
+`dgex list | next | toggle | random | exterm | stop | dump | mode | attack | kick | pickup | throw | light | rage`
