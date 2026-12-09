@@ -1,10 +1,10 @@
 {
-    "version":  "0.89",
-    "updatedAt":  "2026-12-09 21:21:55",
-    "changelog":  "v0.89: 单向门踹门严格遵循原版突破/可解锁侧规则（方案A，v0.88）+ 灭杀员3D警报标点文案改写（可疑动静/动物示警/监控警报/入侵警报/有人撬笼，取代原版灭杀员/好友在监狱，v0.89）",
+    "version":  "0.90",
+    "updatedAt":  "2026-12-09 22:35:52",
+    "changelog":  "v0.90: 修复客机灭杀员投掷被扑脸/眩晕打断后手部失步导致按Q永久无法拾取的问题；同步拾取验真、自动清理卡死Throwing标志并过滤销毁态及不可拾取道具。",
     "scriptsPath":  "dist/scripts_latest.zip",
-    "scriptsSha256":  "BD3C34DDB4D008D9EF72E32C234AAE70F79516DE907764CE4C8D17573E1C9B84",
-    "scriptsSizeBytes":  168847,
+    "scriptsSha256":  "126064A85319A831D723DD02B7B430EB1C0901A9F59F0DD490FE1B36E97460F8",
+    "scriptsSizeBytes":  170799,
     "baseMode":  "chunks",
     "baseUrl":  "",
     "baseParts":  [
