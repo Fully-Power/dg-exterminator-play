@@ -1,0 +1,546 @@
+# DGExterminatorPlay 迭代回归日志（ITERATION_LOG）
+
+> 遵循北极星目标与硬性红线：每轮只改一个主题，先用日志/源码证实根因，再改动并执行双开矩阵回归；仅推 `v<版本>-test` / `v<版本>-rc` 分支，不触碰 `master` 与 `latest.json`。
+
+---
+
+## v0.69（基线摸底 — 2026-12-08）
+- **里程碑**：M1 前导摸底
+- **主题**：搭建同机双开 + `HighResShot` 自动 QA 探针，摸底 1v1 客机灭杀员全链路
+- **已证实问题清单**：
+  1. **[P1-1 已证实] 客机灭杀员双腿半陷地板**：`client.lua:L1121` 在 `initRelZ < 45.0` 时提前走热重载分支放大胶囊体（`24 -> 134.4`）且未上抬 `myPawn.Z`，导致客机 `myZ=676.2` 卡死在木地板下方 `110 cm`（`sinkCm ≈ 110 cm`）。
+  2. **[P1-2 已证实] 客机关闭手电筒后光束未灭**：`BP_Exterminator.cpp:L1092-1093, L2793-2798, L7906-7934` 证实 `HideUnhideFlashlight` 仅隐藏 `Flashlight` 网格，且 `skills.lua:L383/L388` 每次 `playSyncedMontage` 硬编码 `HideFlashlight=false` 强制把手电重新打开；`FlashlightLight`（`USpotLightComponent`）未同步关闭。
+  3. **[P1-3 已证实] 近距攻击 `AttackFallback` 双重击飞**：`skills.lua:L635-639` 在手动调用 `KnockOutRaccoon(420.0)` 后紧接着播放 `Anim_Exterm_UpperSlap_Montage`，后者内置 AnimNotify（`BP_Exterminator.cpp:L12805-12821`）对已布娃娃化的浣熊二次施加 `1900.0` 向上冲量，将其轰飞 `19 m`（抛高 `9 m`）。
+  4. **[P1-4 已修复] `main.lua` `dgex` 控制台命令解析失效**：UE4SS v4.0.0 回调第一参数为完整命令串，已改为优先读取 `params` 并在回退路径剥离首词 `"dgex"`。
+- **证据路径**：`C:\Users\Administrator\.gemini\antigravity\brain\79bf1391-1990-4507-a79b-638867282a9d\dual_qa_report.md`、`qa_01_lobby.png` ~ `qa_06_after_retry.png`
+
+---
+
+## v0.70（M1 P1-1 修复 — 2026-12-08）
+- **主题**：修复客机灭杀员双腿半陷地板（P1-1）
+- **根因（已证实）**：`client.lua:L1121` 在初次接管时，若 `exterm.RelativeLocation.Z` 尚未同步完成（`< 45.0`）会误入热重载分支，未经房主抬升即在原地 `Z=676.2` 放大本地胶囊体（`24.0 -> 134.4`），使胶囊底部卡进地板 `110 cm` 并通过 `ServerMove` 把双端压死在 `myZ=676.2 / exZ=681.8`（`sinkCm ≈ +110 cm`）。
+- **改动文件**：`Scripts/config.lua`（`0.69 -> 0.70`）、`Scripts/client.lua`（仅在本地胶囊已放大 `>= 80` 时走热重载分支；严格保留 Host-First 握手、`serverLift` 优先与 `initRelWasLow` 防误触发，完成同步时执行一次性上抬并清零 `Velocity.Z`）、`Scripts/puppet.lua`（`clientReady` 上抬后 `ForceNetUpdate` 加速复制到客机）、`Scripts/main.lua`（新增 `dgex emote [1-8]` 控制台命令）。
+- **回归结果**：
+  - `deploy.ps1 -NoZip`：14/14 `[OK]`，SHA-256 100% 匹配
+  - `tests\run_matrix.ps1 -Mode CapZ -Roles Client -Maps Map_House_01 -Repeat 3`：**连续 3/3 PASS**
+  - 修复前：`myZ=676.2`, `exZ=681.8`, `sinkCm ≈ +110 cm`（双腿膝盖以下陷进木板）
+  - 修复后（3 轮一致）：`myZ=786.5`, `exZ=792.1`, `relZ=5.6`, `floorZ=650.0`, **`sinkCm=-2.2 cm`**，`ArmLen=400.0`, `CamToEx=412.1`，`DMP=0`, `HostErr=0`, `ClientErr=0`, `[VersionCheck] proto=70` 一致；肉眼复查实机截图双靴稳踩露台木板，零陷地、零悬空。
+- **证据路径**：`tests\evidence\v0.70\v070_p1_capz_20261208_223205\`（含 `SUMMARY.md`、3 轮 `shot_01_takeover_camcap.png` 与双端 `UE4SS.log`）
+
+
+---
+
+## v0.71（M1 P1-2 修复 — 2026-12-08）
+- **主题**：修复关闭手电筒后光束仍亮、动作蒙太奇结束复亮及主客跨端灯光不同步（P1-2）
+- **根因（已证实）**：
+  1. `BP_Exterminator.cpp:L7932` 的 `HideUnhideFlashlight(Hide)` 仅对 `Flashlight` 静态网格调用 `SetHiddenInGame(Hide, true)`，UE5 中 `USpotLightComponent* FlashlightLight` 不受 `bHiddenInGame` 熄灭控制，需显式 `SetVisibility(false)` / `SetIntensity(0.0)`（同原版 `L12339` / `L14247`）。
+  2. `BP_Exterminator.cpp:L2793-2798` 与 `L47152` 在任意蒙太奇结束时无条件调用 `HideUnhideFlashlight(false)`，且 `skills.lua:L383/L388` 的 `playSyncedMontage` 硬编码 `HideFlashlight=false`，导致使用暴怒/攻击/动作等技能后关掉的手电立即重新点亮。
+  3. `HideUnhideFlashlight` 是非复制本地函数，房主开关手电时客机浣熊端不会同步熄灭/点亮。
+- **改动文件**：`Scripts/config.lua`（`0.70 -> 0.71`，新增 `syncFlashlightVisual = true` 开关）、`Scripts/skills.lua`（新增 `applyFlashlightVisual`、`enforceFlashlightDrift`、`broadcastFlashlightState`、`installFlashlightHooks`，统一控制 `Flashlight` 与 `FlashlightLight` 的 `Visibility/HiddenInGame/Intensity`，利用原生 `MC_PlayMontageAnimation` 魔数 `PlayRate=-991/-992` 可靠广播至全员，`HideUnhideFlashlight` 后置钩子防止蒙太奇结束复亮，`playSyncedMontage` 透传期望手电隐藏状态）、`Scripts/puppet.lua`（接管/退出恢复手电、同步循环轻守卫）、`Scripts/client.lua`（客机灭杀员与客机浣熊观察者双路径安装钩子与漂移轻守卫）、`tests/run_matrix.ps1`（修正逗号分隔参数解析）。
+- **回归结果**：
+  - `deploy.ps1 -NoZip`：14/14 `[OK]`，SHA-256 100% 匹配
+  - `tests\run_matrix.ps1 -Mode Flashlight -Roles "Client,Host" -Maps "Map_House_01" -Repeat 3`：**6/6 连续 PASS（Client 3/3 + Host 3/3）**
+  - 修复前（`v0.70`）：关手电 + `dgex rage` 后 `OffH/OffC` 均为 `meshVis=true meshHid=false lightVis=true lightHid=false intensity=0.5`，实机截图手电光束常亮。
+  - 修复后（`v0.71` 全 6 轮一致）：关手电 + `dgex rage` 后双端均为 `meshVis=false meshHid=true lightVis=false lightHid=true intensity=0.0`，再开手电双端恢复 `meshVis=true meshHid=false lightVis=true lightHid=false intensity=0.5`；`DMP=0`, `HostErr=0`, `ClientErr=0`，`HostVer=0.71 / ClientVer=0.71`；肉眼复查 `Client` 与 `Host` 开关对比截图光束彻底熄灭/正常恢复。
+- **证据路径**：
+  - 修复前：`tests\evidence\v0.70\v070_p1_flashlight_before_20261208_224030\`
+  - 修复后：`tests\evidence\v0.71\v071_p1_flashlight_20261208_224340\`
+- **Gitee 测试分支**：`v0.71-test`（commit `048ec5e8`）
+
+---
+
+## v0.72（M1 P1-3 修复 — 2026-12-09）
+- **主题**：修复近/中距原生攻击蒙太奇 16ms 自杀、`AttackFallback` 与空挥双重击飞隐患，并验证倒地抓捕 / 入笼 / 1v1 自救后再抓全链路（P1-3）
+- **根因（已证实）**：
+  1. `puppet.lua:L3082` 的自动踢击清理守卫（`S.kickWindowTicks <= 0 and mName:find("attackkick")`）在玩家主动发动原生 `Server_AttemptToAttackRaccoon` 并成功播放 `Anim_Exterm_AttackKick_Montage` 后的下一个 16ms 帧立即调用 `Montage_Stop` + `MC_InterruptMontage`，把 186~310cm 中距攻击直接抹杀为零伤害空挥，并迫使 `<=185cm` 贴脸攻击落入 `AttackFallback` 兜底。
+  2. `skills.lua:L636-642` 的 `AttackFallback` 在已调用 `KnockOutRaccoon(420.0)` 后紧接着播放 `Anim_Exterm_UpperSlap_Montage`，其内置 AnimNotify 触发 `HandleExterminatorDamageTrace()`（`LastAttackType=0`）对已倒地浣熊施加第二次 `1900.0` 向上冲量；同时 `LastAttackType=255` 为非法枚举值被 UE4SS 忽略，应设为有效枚举 `e_ExterminatorAttackType::e_MAX = 4`（命中 `BP_Exterminator.cpp:L12569 -> return` 跳过二次伤害判定）。
+  3. `skills.lua:L547-555` 将 `CurrentlyTargetedActor = exterm` 写在 `ctrl:ClearTargetActor_Int(true)` 之前且未在 `Server_AttemptToAttackRaccoon` 前确保 `HasTarget=true`（`BP_Exterminator.cpp:L6376`）。
+- **改动文件**：`Scripts/config.lua`（`0.71 -> 0.72`，新增 `preventAttackDoubleHit = true` 开关）、`Scripts/puppet.lua`（新增 `S.attackWindowTicks = 65` 白名单保护玩家主动触发的 `Anim_Exterm_AttackKick_Montage`）、`Scripts/skills.lua`（攻击前及 `ClearTargetActor_Int` 后保障 `CurrentlyTargetedActor = exterm`、`[AttackDiag]` 增加 `playAfter/los/canAtk/jail/gadget` 门控遥测、`GrabFallback` 支持 `extraRange`、`AttackFallback` 与空挥蒙太奇期间临时置 `LastAttackType = 4` 并 650ms 恢复）。
+- **回归结果**：
+  - `deploy.ps1 -NoZip`：14/14 `[OK]`，SHA-256 100% 匹配
+  - Host 战斗回归（`v072_p1_combat_3x_final` + `v072_p1_combat_6x`）：**连续 6/6 全绿**（`接管 / 攻击 nativeNoFallback / 抓起倒地浣熊 / 入笼 / 1v1 自救后再抓` 全 PASS）
+  - Client 战斗回归（`v072_p1_combat_client_3x_allgreen`）：**连续 3/3 全绿（15/15 格子全 PASS）**；`AttackFallback` 触发次数由修复前必触降至 **0 次（100% `nativeNoFallback`）**，`DMP=0`, `HostErr=0`, `ClientErr=0`, `[VersionCheck] proto=72` 一致；肉眼复查 `shot_05_grab_carry.png` 与 `shot_06_caged.png` 确认双脚稳踩地面、扛人/入笼画面清晰无穿模无悬空。
+  - **P2 数值观察（未擅自改动，留待 M1 里程碑汇报请人类拍板）**：`BP_Exterminator.cpp:L12805-12821` 与 `BP_Raccoon.cpp:L3415-3467` 证实原版单次原生攻击默认以 `LaunchPower = 1900.0`（乘 `2 * 4.5 = 9x`）击飞浣熊 ~12–20m（腾空 ~1.8s，位于 `3.25s` 眩晕窗口内），属于原版物理特性。
+- **证据路径**：
+  - Host 6/6：`tests\evidence\v0.72\v072_p1_combat_3x_final_20261208_232524\`、`tests\evidence\v0.72\v072_p1_combat_6x_20261208_233138\`
+  - Client 3/3：`tests\evidence\v0.72\v072_p1_combat_client_3x_allgreen_20261209_003036\`
+  - **M1 全量 0ms 回归（84/84 全绿，6/6 局 PASS）**：`tests\evidence\v0.72\m1_v072_full_allgreen_20261209_011723\`（`DMP=0`, `HostErr=0`, `ClientErr=0`, `[VersionCheck] proto=72` 一致；肉眼复查三图截图零陷地/零穿模）
+- **Gitee 测试分支**：`v0.72-test`（HEAD `8e86b879`）
+
+---
+
+## v0.73（M1 连续第 2 个全绿版本 + P3 原版结算日志/HUD 补齐 — 2026-12-09）
+- **主题**：补齐 1v1 二次入笼等原版立即结算场景下的 `[MatchEnd]` 日志与 HUD 通知（P3），并完成 M1 连续第 2 个版本的完整 84 格 `0ms` 全绿验收
+- **根因（已证实）**：`coopscale.lua:L898-908` 此前在检测到原版 `CaptureRaccoon` 已提前将 `gs.RaccoonsLostTheLevel` 或 `gs.RaccoonsWonTheLevel` 置为 `true` 时直接静默返回，未输出 `[MatchEnd]` 结算日志或 HUD 胜负横幅。
+- **改动文件**：`Scripts/config.lua`（`0.72 -> 0.73`，新增 `logNativeMatchEnd = true` 开关）、`Scripts/coopscale.lua`（首次检测到 `nativeWon / nativeLost` 时记录 `[MatchEnd] 检测到原版胜负结算已生效 (won=..., lost=...)` 并推送对应胜负 HUD 提示）。
+- **回归结果**：
+  - `deploy.ps1 -NoZip`：14/14 `[OK]`，SHA-256 100% 匹配
+  - **M1 全量 `0ms` 回归矩阵（`m1_v073_full_allgreen`）**：**84/84 格子（6/6 局：`{Host, Client} × {Map_House_01, Map_Farm_01, Map_Office_01} × 14 场景`）100% 全绿 PASS**；6/6 局均触发 `[MatchEnd] 检测到原版胜负结算已生效 (won=false, lost=true)` 与 `RaccoonsWinThisLevel ok=true`；`DMP=0`, `HostErr=0`, `ClientErr=0`, `[VersionCheck] proto=73` 一致；肉眼复查三张地图实机截图零陷地、零穿模、零悬空；120ms 格子标记「待 clumsy 就绪」。
+- **证据路径**：`tests\evidence\v0.73\m1_v073_full_allgreen_20261209_012842\`（含 `SUMMARY.md`、6 局 48 张双屏对比截图与 12 份双端 `UE4SS.log`）
+- **Gitee 测试分支**：`v0.73-test`（HEAD `93aefbf9`）
+
+---
+
+## v0.73（M1 `120ms + 1%` 丢包补齐 + M2 启动前置就绪 — 2026-12-09）
+- **主题**：修复本机 `clumsy` 驱动 `code:31` 并补跑 M1 完整 84 格 `120ms + 1%` 丢包回归（零代码回归）；完成 M2 全量 15 张地图 FModel 静态普查与 `MapAudit` 自动化测试脚手架升级
+- **关键工程事实（已证实）**：
+  1. `F:\DumpsterGangTools\clumsy\` 原随包自带的 2019 年 `WinDivert 2.2.0` 驱动在 Windows 10 22H2 (19045) 上触发 `StartService FAILED 31 (ERROR_GEN_FAILURE)`，升级为官方签名 `WinDivert v2.2.2`（原文件备份于 `backup_220\`）后恢复正常；且 `clumsy 0.3` 须正常显示窗口触发 IUP `SHOW_CB` 自动开始过滤，过滤条件严格限定为 `outbound and loopback and (udp.DstPort == 7777 or udp.SrcPort == 7777)`（实测非 7777 端口 `0.1ms / 0%` 丢包零影响）。
+  2. `run_matrix.ps1` 集成 `-NetProfile 0ms|120ms`（`--lag-time 60 --drop-chance 1.0` 双向，在 `try/finally` 中安全启停并校验 `Started filtering`）与 `-Mode MapAudit` / `-MapPreset M1|M2New10|M2Regular13`；`DualAutoQA` 新增 `STATUS` 内 `PingMs` 实测采集、`MAP_SCAN`（全 16 类门/合作门缩放/笼与地洞坐标/警报源）与 `TEST_FLOOR_ALERT`（`↑楼上` 楼层警报端到端验证）。
+- **回归结果**：
+  - **M1 完整 `120ms + 1%` 丢包回归矩阵（`m1_v073_120ms`）**：**84/84 格子（6/6 局）一次 100% 全绿 PASS**！实测游戏内平均 Ping **`148.2–165.9ms`**（丢包重传峰值 `318ms`），`netComp` 远程攻击距离补偿（`extraRange=36–38cm`）与 `[Predict]` 挥击本地预测对齐（`0.02s -> 0.16–0.18s`）均自动生效；`DMP=0`, `HostErr=0`, `ClientErr=0`, `[VersionCheck] proto=73` 一致；肉眼复查三图 120ms 实机截图零陷地/零穿模。至此 **M1 完整 168/168（`0ms` 双版全绿 + `120ms+1%` 全绿）零缺口完结**。
+  - **M2 `MapAudit` 脚手架冒烟验证（`Host@Map_Farm_01`）**：**17/17 全绿 PASS**（含 `笼子与地洞`、`合作大门缩放` 主客双向镜像 `BP_OneWayDoor_BarnDoor_C_0(isCoop=false,needCust=true,cust=1)`、`楼层警报 ↑楼上`）。
+- **新增/更新测试文件（未改 Mod `Scripts/`，版本号保持 `v0.73`）**：`tests/run_matrix.ps1`、`tests/DualAutoQA/Scripts/main.lua`、`tests/M2_MAP_CENSUS.md`
+- **证据路径**：
+  - M1 `120ms + 1%` 84/84 全绿：`tests\evidence\v0.73\m1_v073_120ms_20261209_073830\`
+  - M2 `MapAudit` 17/17 冒烟：`tests\evidence\v0.73\m2_harness_smoke_host_20261209_075308\`
+  - 全量 15 图 FModel 静态普查：`tests\M2_MAP_CENSUS.md`
+
+---
+
+## v0.74（M2 P1-1 修复：`[TravelGuard]` 60.7s 客机换图冻结 — 3/3 连续 PASS — 2026-12-09）
+- **主题**：修复客机在 `Map_Farm_02 / Map_Farm_02B`（及任意关卡 SeamlessTravel）换图后被 `[TravelGuard]` 冻结 `60.7s` 导致无法激活客机伴随模式的 P1 缺陷
+- **根因（已证实）**：`Scripts/puppet.lua:L2948, L3827, L3877` 三处均调用 `FindFirstOf("BP_GameState_C")`。UE5 SeamlessTravel 后，旧关卡（如 `Map_Lobby`）的 `BP_GameState_C`（其 `TravelCommitted=true`）在 `GUObjectArray` 中位于新关卡实例之前且会存活至默认 GC 周期（`60.0–61.1s`），导致 `pollSeamlessTravelResume()` 持续命中旧 `TravelCommitted=true` 对象、使客机 `_G.DGEX_MAP_LOADING` 卡死长达 `60.7s` 错过整局接管。
+- **改动文件**：`Scripts/config.lua`（`0.73 -> 0.74`，新增 `useWorldGameStateForTravel = true` 开关）、`Scripts/puppet.lua`（新增 `getActiveWorldGameState()` 通过 `util.findLocalPC():GetWorld().GameState` 直接获取当前活跃世界的 `BP_GameState_C`，替换全部三处 `FindFirstOf("BP_GameState_C")`）。
+- **回归结果**：
+  - `deploy.ps1 -NoZip`：14/14 `[OK]`，SHA-256 100% 匹配
+  - `Client@Map_Farm_02 / Map_Farm_02B / Map_Farm_02` 连续 3 局验证（`v074_p1_travelguard_3x`）：**6/6 次 SeamlessTravel 全部由 `60.7s` 降至 `5.0s` 自动恢复**，3/3 次客机接管细胞全 PASS（`sinkCm=-2.2cm`, `ArmLen=400.0`, `[VersionCheck] proto=74` 一致，`DMP=0 / HostErr=0 / ClientErr=0`），其中 `Client@Map_Farm_02` 2/2 局 **17/17 全绿**（注：`Client@Map_Farm_02B` 接管/手电/踢门/投掷/重试/退回再进全 PASS，仅因 `heist_farm` 灭杀员手持钉耙 `EquippedGadget=1` 挥击前摇长于 QA 320ms 采样点）。
+- **证据路径**：
+  - 修复前：`tests\evidence\v0.73\m2_batchA_5maps_20261209_080732\Client_Map_Farm_02_r1\`（`耗时 60.7s`）
+  - 修复后：`tests\evidence\v0.74\v074_p1_travelguard_3x_20261209_084223\`（6/6 次 `耗时 5.0s`）
+- **Gitee 测试分支**：`v0.74-test`（HEAD `5e93806d`）
+
+---
+
+## v0.75（M2 P1-2 修复：初始睡眠灭杀员唤醒与手电同步 — 4/4 连续 PASS — 2026-12-09）
+- **主题**：修复 `Map_House_01B`（圣诞屋）与 `Map_Hideout_01` 开局灭杀员处于 `e_ExterminatorStates::Asleep (0)` 睡眠态，导致水平悬空飘浮、打呼/Zzz 粒子残留、镜头被挡（`CamToEx=135cm`）及手电被强制隐藏的 P1 缺陷
+- **根因（已证实）**：`BP_Exterminator.cpp:L7911-7932`、`L46677` 与 `L10144` 证实两张图开局灭杀员默认处于 `Asleep (0)` 态，播放睡眠动画并使 `HideUnhideFlashlight(false)` 被睡眠分支截断而保持手电不可见。
+- **改动文件**：`Scripts/config.lua`（`0.74 -> 0.75`，新增 `wakeSleepingExtermOnTakeover = true` 开关）、`Scripts/puppet.lua`（新增 `wakeUpExterminatorIfAsleep()`，接管时调用 `SetExterminatorStates_Int({}, false, true)` + `HandleStateChanges()` + `SetExterminatorAsleepStirred_Int(false)` + `HandleExterminatorAsleepInteract(false)` + `HideUnhideFlashlight(false)` + `MC_InterruptMontage(0.1)`，销毁 `SnoringSound`/`SleepyZzzParticle`，清零 `ctrl.IsExterminatorAsleep` 与 `AnimBP_Human.Asleep/Stirred` 并 `ForceNetUpdate()`）、`Scripts/client.lua`（`enterClientMode` 镜像唤醒并在动画守卫中保持 `animInst.Asleep = false`）。
+- **回归结果**：
+  - `deploy.ps1 -NoZip`：14/14 `[OK]`，SHA-256 100% 匹配
+  - `v075_p1_wakeup_4x`（`{Host, Client} × {Map_House_01B, Map_Hideout_01}`）：**4/4 唤醒/手电/视角细胞连续 PASS**；其中 `Host@Map_House_01B`、`Host@Map_Hideout_01`、`Client@Map_Hideout_01` 三局 **17/17 全绿**（`Client@Map_House_01B` 唤醒/手电/视角/踢门/投掷/抓捕入笼均 PASS，复抓暴露与 `Map_Farm_02B` 同源的 P1-3）；`DMP=0`, `HostErr=0`, `ClientErr=0`, `[VersionCheck] proto=75` 一致；肉眼复查修复前后截图：站姿端正、无 Zzz 粒子、镜头回正 `ArmLen=400 / CamToEx=407–412cm`、手电光束明亮且开关自如。
+  - 同时补齐 M1 地图 `Host@Map_House_01` 与 `Host@Map_Office_01` 的 `MapAudit` 扩展 17/17 全绿（`m2_v075_close_m1audit`）。
+- **证据路径**：
+  - 修复前：`tests\evidence\v0.73\m2_batchA_5maps_20261209_080732\Host_Map_House_01B_r1\`、`tests\evidence\v0.73\m2_batchB_5maps_20261209_082428\Host_Map_Hideout_01_r1\`
+  - 修复后：`tests\evidence\v0.75\v075_p1_wakeup_4x_20261209_085035\`、`tests\evidence\v0.75\m2_v075_close_m1audit_20261209_091222\`
+- **Gitee 测试分支**：`v0.75-test`（HEAD `d07c7df2`）
+
+---
+
+## v0.76（M2 P1-3 修复：原生近战扫描防 driverPawn 自伤/抢位 + 正东零度瞄准保留 — 3/3 连续 PASS — 2026-12-09）
+- **主题**：修复 `Map_Farm_02B` 钉耙（`EquippedGadget=1`、`LastAttackType=2`）每次挥击自伤击倒隐藏 `driverPawn` 并吞掉敌方命中，以及全图普通攻击（`LastAttackType=0`）在 `driverPawn` 偏后 1cm 时提前 `return` 导致贴脸空挥的 P1 缺陷；同时修复客机正东水平瞄准 `(Yaw=0, Pitch=0)` 在网络桥被误判为无瞄准的边界缺陷
+- **根因（已证实）**：
+  1. `BP_Exterminator.cpp:L12643-12831` 证实 `HandleExterminatorDamageTrace` 的 `SphereTraceMultiForObjects` 仅扫描 `ObjectTypes = [0x0 WorldStatic, 0x2 Pawn]` 且只排除 `[this]`。与灭杀员重合且 `ObjectType = ECC_Pawn(2)` 的 `driverPawn` 恒占 `OutHits[0]`：
+     - `LastAttackType=1/2`（扫帚/钉耙，`Map_Farm_02B`）：直接满足 `Not_PreBool`，首帧击倒 `driverPawn`（触发 `[RagdollGuard] wasRag=true`）并加入 `AlreadyHitActors` 后直接 `return`，后续帧再次在 `OutHits[0]` 命中 `AlreadyHitActors` 继续提前 `return`，彻底吞掉位于 `OutHits[1]` 的敌方浣熊。
+     - `LastAttackType=0`（普通挥击，`Map_House_01B` 等全图）：当 `driverPawn` 位于灭杀员背后 1cm 时 `GetDotProductTo <= 0.15`，直接命中 `if (!BooleanOR) return;` 导致 57cm 贴脸空挥。
+  2. `Scripts/netbridge.lua:L212` 用 `|Yaw|>0.001 or |Pitch|>0.001` 作为 `sendAim=false` 哨兵，导致真实正东水平 `(0°, 0°)` 瞄准被静默丢弃（`clientAim=false`）。
+- **改动文件**：`Scripts/config.lua`（`0.75 -> 0.76`，新增 `preventWeaponSelfHitDriver = true` 开关）、`Scripts/puppet.lua`（在 `setDriverGhostPhysics` 接管期保存 `S.driverSavedCapObjectType` 并将 `driverPawn.CapsuleComponent` 切为 `ECC_Vehicle (6)`——既排除在近战 `[WorldStatic, Pawn]`、物品 `[PhysicsBody]`、挡墙 `[WorldStatic]` 扫描之外，又与 `BP_Door.cpp:L2174-2180` 挥门忽略通道一致；退出接管时完整恢复原值）、`Scripts/netbridge.lua`（`sendPacket` 对真实 `(0°, 0°)` 瞄准施加 `0.005°` 微偏置保留 `clientAim=true`）。
+- **回归结果**：
+  - `deploy.ps1 -NoZip`：14/14 `[OK]`，SHA-256 100% 匹配
+  - `Client@Map_Farm_02B` 连续 3 轮全量 `MapAudit`（`MapAudit_20261209_093144`）：**3/3 连续 17/17 全绿 PASS（51/51 格子全绿）**！
+  - 修复前（`v0.75`）：单局触发 **6 次 `[RagdollGuard] wasRag=true`**（含 4/4 战斗挥击全自伤），首击 110cm 落空且 `攻击/抓起/入笼/自救后再抓` 全部 FAIL；正东攻击 `clientAim=false`。
+  - 修复后（`v0.76` 全 3 轮一致）：`capObjType=2->6`，**双端 `HostRagdollGuard=0`、`ClientRagdollExit=0`**（全程 0 次自伤），全部战斗挥击 **100% 一击原生击倒（`nativeNoFallback`）+ `clientAim=true`**；`DMP=0`, `HostErr=0`, `ClientErr=0`, `[VersionCheck] proto=76` 一致；肉眼复查 `shot_01` 与 `shot_05` 截图站姿端正、手电/钉耙/扛人画面清晰无穿模无陷地。
+- **证据路径**：
+  - 修复前：`tests\evidence\v0.75\m2_v075_close_part1_20261209_085754\Client_Map_Farm_02B_r1\`
+  - 修复后：`tests\evidence\v0.76\MapAudit_20261209_093144\`
+- **M2 全地图收尾全绿验证（`v0.76`，零 Mod 改动，补齐剩余全部常规图并产出 `maps_support.md`）**：
+  - `Client@Map_House_01B`：17/17 PASS（`tests\evidence\v0.76\MapAudit_20261209_093849\`）
+  - `Client@Map_Office_02`：17/17 PASS（`tests\evidence\v0.76\MapAudit_20261209_094528\`，3 扇 `BP_SecurityWingDoors_C` 缩放全通）
+  - `Host/Client@Map_House_02`：17/17 + 17/17 PASS（`MapAudit_20261209_101423`、`MapAudit_20261209_100159`）
+  - `Host/Client@Map_Office_01B`：17/17 + 17/17 PASS（`MapAudit_20261209_100159`、`MapAudit_20261209_102734`，后室 2F 笼 Z=625 全通）
+  - `Host/Client@Map_School_02`：17/17 + 17/17 PASS（`MapAudit_20261209_102156`、`MapAudit_20261209_102338`）
+  - **M2 里程碑总成绩**：**13 / 13 常规正式地图全部标记为「支持」且主客双端全绿**（超额达成「至少 10 张支持并全绿」验收线），**2 / 2 Boss 地图**（`Map_Hideout_02`、`Map_Hideout_1B`）完成只读源码拆解与三套规则提案（`tests\BOSS_MAPS_PROPOSAL.md`），全量清单固化于 `maps_support.md`，全程 `0 DMP / 0 Lua 异常`、实机截图视觉验收全部通过。
+- **Gitee 测试分支**：`v0.76-test`（HEAD `5b0f2acf`）
+
+---
+
+## v0.77（M3 P1-1 修复：4P `1v3` 关闭 FourPlayerOverridesActive、保护 MaxLobbyPlayers、消除混合胜负重复计数与客机权威人数镜像 — 连续 4/4 PASS — 2026-12-09）
+- **主题**：本机 3~4 开可行性实测通过后（`400×225 @ 20fps` 4 实例 31s 稳定入局 `Players=4 / Raccoons=4`，显存 `4673/6144 MiB`，GPU 10%，`0 DMP / 0 Lua 异常`），在 `v0.76` `1v3` 三图基线扫描中发现并根治 4 项多人局人数缩放与胜负统计 P1 缺陷
+- **根因（全部已证实）**：
+  1. `Scripts/coopscale.lua:L70` 的 `NEGATIVE_KWS` 仅含 `"maxplayer"` 而未含 `"maxlobby"` / `"lobby"`，导致 `scanClassList` 在 4P（`1v3`）对局中将 `BP_GameMode_C.MaxLobbyPlayers` 从 `4` 误改为 **`3`**（实测日志：`[CoOpScale] 调整 BP_GameMode_C_*.MaxLobbyPlayers: 4 -> 3`）。
+  2. `BP_GameState.cpp:L14001-14027` 证实 4 人进图时 `ResolveFourPlayerOverrides` 置位 `FourPlayerOverridesActive = true`（启用 `DT_4Player` 移速/警报/击倒倍率）；`Scripts/coopscale.lua:L330-341` 的 `scaleGameStatePlayers` 仅写了 `DebugForce4POff = true`，未清除 `FourPlayerOverridesActive` 且未调 `RepushCageParams()`，导致三张图 `1v3` 实测全部残留 `FourPAct=true`。
+  3. `Scripts/coopscale.lua:L1007-1010 & L1075` 按 `enemyEscaped + enemyCaptured >= enemyTotal` 判胜，若单只浣熊同时存在 `Escaped?=true` 与 `HasBeenCaptured?=true` 会被重复计作 2 人（实测 `1v3` 出现 `total=3 escaped=1 captured=2` 在第 3 只浣熊仍自由时即满足 `1+2>=3` 触发计时器）。
+  4. `Scripts/client.lua:L1962-1968` 的客机合作门镜像统计 `FindAllOf("BP_Raccoon_C")` 未过滤 `Default__` 且受远距裁剪/逃脱影响，未读取权威 `GameState.PlayerArray:GetArrayNum()`。
+- **改动文件**：`Scripts/config.lua`（`0.76 -> 0.77`，新增 `fixMultiPlayerScaling = true` 开关）、`Scripts/coopscale.lua`（`NEGATIVE_KWS` 加入 `"maxlobby"`/`"lobby"`；`scaleGameStatePlayers` 清除 `FourPlayerOverridesActive = false` 并调用 `RepushCageParams()` 且在 `restore()` 无损还原；`checkMatchEnd` 改为按独立 `PlayerState` 统计 `enemyResolved`）、`Scripts/client.lua`（`smoothObservedExterms` 过滤 `Default__` 并优先读取 `GameState.PlayerArray:GetArrayNum()`）。
+- **回归结果**：
+  - `deploy.ps1 -NoZip`：14/14 `[OK]`，SHA-256 100% 匹配
+  - `1v3` 目标格子 `3_人数缩放与合作大门` **连续 4/4 PASS**（`Map_Farm_01` 主机 ×2 + 客机 + `Map_Office_02` 主机）：全端 `FourPAct=false`、`noLobbyMut=True`（0 次误改 `MaxLobbyPlayers`）、全端合作大门 `cust=3` 且 3 只敌方浣熊实测激活大门进度；低显存 4 开隔离配置下 `1v3 Host @ Map_Farm_01` **12/12 全绿**、`1v3 Host @ Map_Office_02` **11/11 全绿**，`DMP=0 / UECrash=0 / LuaErr=0`。
+- **证据路径**：
+  - 修复前：`tests\evidence\v0.76\m3_v076_1v3_host3maps_20261209_115318\`
+  - 修复后：`tests\evidence\v0.77\m3_v077_verify_farm2x_20261209_120518\`、`tests\evidence\v0.77\m3_v077_verify_office3rd_20261209_121234\`、`tests\evidence\v0.77\m3_v077_farm_lowvram_20261209_121538\`
+- **Gitee 测试分支**：`v0.77-test`（HEAD `544f1ae5`）
+
+---
+
+## v0.78（M3 P1-2 修复 + 人类已批 Boss 过渡保护 + 单次高熵均匀随机抽选 + M3 全量 134/134 全绿 — 2026-12-09）
+- **主题**：修复 `Map_Hideout_01` 因宽泛 `"hideout"` 子串被误判为非任务图跳过开局选人菜单的 P1；按人类批准加入两张 Boss 图（`Map_Hideout_02`、`Map_Hideout_1B`）过渡期自动回退原版合作保护（方案 C2 双灭杀员延至 M6 后扩展）；升级灭杀员随机抽选为 Lua 5.4 xoshiro256** 单次高熵播种消除同秒重复偏倚；完成 M3 完整 `1v2` + `1v3` 三图主客双角色全量验收矩阵
+- **根因（全部已证实）**：
+  1. `Scripts/puppet.lua:L2281` 的 `isMissionMapName` 误写 `lo:find("hideout", 1, true)` 返回 `false`，导致常规地图 `Map_Hideout_01` 进图后既不记录 `[ArrivalBaseline]` 也不弹 `开局模式选择:`（`v0.76` 4P 实测 `ModeMenuShown=False`）。
+  2. `Scripts/puppet.lua:L2689 & L2994` 每次抽选均重设低熵单参数 `math.randomseed(os.time() + idleTickCount*97 + #players*13)`，`v0.77` 4P 24 次抽样出现同秒碰撞与 `P3=12/24`（$\chi^2=9.0$）。
+- **改动文件**：`Scripts/config.lua`（`0.77 -> 0.78`，新增 `fallbackVanillaOnBossMaps = true`、`uniformRandomSelection = true`）、`Scripts/puppet.lua`（移除 `isMissionMapName` 中的 `"hideout"` 误判，仅排除 `lobby`/`mainmenu`/`travelmap`/`tutorial`；新增 `isBossMapName` 仅精确匹配 `map_hideout_02` 与 `map_hideout_1b` 并在 `tickArrivalWatcher` / `openModeMenu` 触发一次 `[BossGuard]` 提示并回退原版合作；新增 `drawUniformPlayerIdx` 单次双参高熵播种）。
+- **回归结果**：
+  - `deploy.ps1 -NoZip`：14/14 `[OK]`，SHA-256 100% 匹配
+  - **M3 `1v2`（3P）全量矩阵**（`Map_Farm_01`、`Map_Office_02`、`Map_Hideout_01` × `{Host, Client}` 共 6 场 + 32 次随机抽选）：**6/6 场、67/67 格 100% 全绿 PASS**，3 人随机抽选 32 次分布 **`P1=10, P2=10, P3=12`**（$\chi^2=0.25$）！
+  - **M3 `1v3`（4P）全量矩阵**（`Map_Farm_01`、`Map_Office_02`、`Map_Hideout_01` × `{Host, Client}` 共 6 场 + 32 次随机抽选）：**6/6 场、67/67 格 100% 全绿 PASS**，4 人随机抽选 32 次分布 **`P1=9, P2=7, P3=10, P4=6`**（$\chi^2=1.25$）！
+  - **`Map_Hideout_01` 开局模式菜单修复验证**：4/4 场连续 `ModeMenuShown=True` PASS（修复前 0/2）。
+  - **Boss 图过渡保护验证（`verify_boss_guard.ps1`）**：`Map_Hideout_02` ×2 + `Map_Hideout_1B` ×2 **4/4 连续 PASS**（`BossGuard=1, Menu=False, Takeover=False, Err=0/0, DMP=0`）。
+  - **崩溃、异常与视觉审计**：全部 16 场实测 `DMP=0 / UECrash=0 / LuaErr=0`，全员 `[VersionCheck]` 一致 `v0.78`，3 屏/4 屏 `HighResShot 960x540` 拼接图人工视觉核对零陷地、零穿模、零悬空。
+- **证据路径**：
+  - 本机多开可行性：`tests\evidence\m3_feasibility_3P_20261209_105959\`、`tests\evidence\m3_feasibility_4P_20261209_110353\`
+  - 修复前（`Map_Hideout_01` `ModeMenuShown=False`）：`tests\evidence\v0.76\m3_v076_1v3_host3maps_20261209_115318\1v3_Host_Map_Hideout_01\`
+  - M3 全绿验收（`1v2` 67/67）：`tests\evidence\v0.78\m3_v078_full_1v2_20261209_121856\`
+  - M3 全绿验收（`1v3` 67/67）：`tests\evidence\v0.78\m3_v078_full_1v3_20261209_122728\`
+  - Boss 过渡保护 4/4：`tests\evidence\v0.78\boss_guard_4x_20261209_123723\`
+- **Gitee 测试分支**：`v0.78-test`（HEAD `4b0f13cc`）
+
+
+---
+
+## v0.79（M4-1：大厅/结算选任务联动玩法选择 + 跨局会话记忆 + `hints.lua` 情境微提示与 `F1` 键位卡 — 3/3 连续 PASS + 1v1 28/28 全绿 — 2026-12-09）
+- **主题**：落地 M4 第一阶段（人类已验收 M3 并拍板 M4 方案）：房主在大厅打开任务板或结算选新任务时顺便选玩法，跨局记忆偏好（保持纯随机不干预抽选），新增独立模块 `Scripts/hints.lua` 提供灭杀员开局核心键位速查、`F1` 一键呼出/隐藏键位卡与克制情境微提示（拾取/扛人/被扑脸）；经 Codex 交叉审查并由 Codex 完成 3 项边界漏洞与 1 项日志契约修复
+- **实现与审查修复（已证实）**：
+  1. `Scripts/hud.lua` 支持可选显示时长 `durationSec`、`M.hide()`、`M.isVisible()` 及覆盖序号 `M.getSeq()`；
+  2. 新建 `Scripts/hints.lua`（`config.contextualHints = true` 开关），开局速查 + `F1` 键位卡（带 `cardHudSeq` 覆盖保护防误关其他提示）+ 单局限次带冷却的拾取/扛人/暴怒情境提示；
+  3. `Scripts/puppet.lua` 新增纯数据跨局 `sessionPref`（零 UObject 缓存），`tickLobbyModeWatcher` 无论是否处于接管激活态均每 15 帧巡检 `pc.MissionSelect_UI` / `pc.w_RoguelikeMissions`，支持任务板打开期间随时按 `1/2/3` 切换与指定玩家（`normalizePlayerName` 统一剥离 `(房主)` 后缀，进图享 3s/8s 慢客机宽限与离房随机回退），关闭任务板时自动清空由面板触发的数字菜单；`takeoverPlayer` 保持 `已将 [...] 接管为灭杀员` 日志契约。
+- **改动文件**：`Scripts/config.lua`（`0.78 -> 0.79`，新增 `lobbyModeSelection`、`rememberRoundMode`、`contextualHints` 与 `keys.helpHint = "F1"`）、`Scripts/hud.lua`、`Scripts/hints.lua`（新建）、`Scripts/main.lua`（`F1`、`dgex help/menu/num/setmode`）、`Scripts/puppet.lua`、`Scripts/client.lua`、`deploy.ps1`（脚本计数更新至 15）。
+- **回归结果**：
+  - `deploy.ps1 -NoZip`：15/15 `[OK]`，SHA-256 100% 匹配
+  - `v0.79` 专项双开 3 轮全闭环（`verify_v079_lobby_hints.ps1 -Repeat 3`）：**3/3 连续全绿 PASS（45/45 子项全绿）**（`Open=True Rand=True Pick=True Carry=2 NoOldMenu=True Ver79=True StartHint=True F1=True Pickup=True CarryH=True RageH=True Shots=3/3 Err=0/0 DMP=0`）；肉眼抽检 `shot_03_client_carry.png` 客机拎浣熊站姿端正零陷地零穿模。
+  - 标准 1v1 主客全量回归（`run_matrix.ps1 -Mode Full -Maps Map_Farm_01 -Roles Host,Client`）：**Host 14/14（`sinkCm=-2.1`）+ Client 14/14（`sinkCm=-2.2`）= 28/28 全绿 PASS**，`DMP=0 / HostErr=0 / ClientErr=0 / VersionCheck=True (v0.79)`。
+- **证据路径**：
+  - 3 轮专项全绿：`tests\evidence\v0.79\v079_lobby_hints_3x_20261209_143438\`
+  - 主客 28/28 回归全绿：`tests\evidence\v0.79\v079_reg_final_20261209_144458\`
+  - Codex 审查与修复记录：`tests\codex_runs\20261209_142905_Review_v079_review\`、`tests\codex_runs\20261209_143150_Write_v079_review_fixes\`、`tests\codex_runs\20261209_144404_Write_v079_logfix\`
+- **Gitee 测试分支**：`v0.79-test`
+
+
+---
+
+## v0.80（M4-2：沿用原版到达节奏 + 灭杀员开局等待期隔离与本地地图/货车预览镜头 `previewcam.lua` — 3/3 连续 PASS + 开局在场图 17/17 全绿 — 2026-12-09）
+- **主题**：落地 M4 第二阶段（完全按人类拍板并由 Codex 编写）：保留原版灭杀员到达触发节奏（绝不篡改 `StartGameCurrent` / `ExterminatorArrivalDelay`），对延迟到达图在选定对抗模式且玩家齐备后提前锁定灭杀员身份并安全隔离，通过纯本地不复制的 `CameraActor`（带 `smoothstep` 插值与零崩溃 Actor 视角降级）提供地图/货车轨道预览镜头，支持空格切机位、等待期 `F1` 查键位、警报触发自动切货车追踪视角、货车下车后无缝恢复原速并交接现有接管流程；同时不阻塞开局已在场图
+- **改动文件**：`Scripts/config.lua`（`0.79 -> 0.80`，新增 `preMatchWait` 配置段与 `keys.previewNextCam = "SPACE_BAR"`）、`Scripts/previewcam.lua`（新建，Codex 编写）、`Scripts/puppet.lua`（`enterPreMatchWait` / `exitPreMatchWait` / 原始移速保护 / 货车到达无缝交接）、`Scripts/client.lua`（挂接 `OC_ExterminatorAlert` 接收 `[灭杀员备战]`/`[备战取消]`/`[备战接管]` 信号）、`Scripts/main.lua`（绑定 `SPACE_BAR` 仅在等待期切机位 + `dgex nextcam` / `dgex waitstatus`，并清理旧 `LoopAsync` 降级）、`deploy.ps1`（脚本计数更新至 16）。
+- **回归结果**：
+  - `deploy.ps1 -NoZip`：16/16 `[OK]`，SHA-256 100% 匹配
+  - `v0.80` 专项双开 3 轮全闭环（`verify_v080_prewait.ps1 -Repeat 3`）：**3/3 连续全绿 PASS**（客机预览 `camMode=camera, anchors=4`、空格切机位、`F1` 键位卡、货车驶入自动追踪、无缝接管零陷地 `ArmLen=400.0, sinkCm=-2.2cm`、重试切换房主本地预览与取消恢复均全绿，`DMP=0 / Err=0/0 / VersionCheck proto=80`）；肉眼复查 5 组高清截屏（货车特写、铁笼俯瞰、货车侧身驶入追踪、接管室内站姿、房主夜幕大门预览）画面清晰无穿模无陷地。
+  - 开局在场图回归（`run_matrix.ps1 -Mode MapAudit -Maps Map_Hideout_01 -Roles Client`）：**17/17 100% 全绿 PASS**（`sinkCm=-2.2cm`，睡眠唤醒、合作门缩放、楼层警报、重试与重连均零回归）。
+- **证据路径**：
+  - 3 轮专项全绿：`tests\evidence\v0.80\v080_prewait_3x_20261209_150257\`
+  - 开局在场图 17/17 回归：`tests\evidence\v0.80\v080_hideout_present_20261209_150749\`
+  - Codex 编码记录：`tests\codex_runs\20261209_145041_Write_v080_m4_2_preview\`
+- **Gitee 测试分支**：`v0.80-test`
+
+
+---
+
+## v0.81（M4-3：局中掉线全链路兜底 — 灭杀员掉线 AI 无损接管 + 敌方浣熊掉线合作门重算与结算 + 等待期掉线重抽/回退 — 3/3 连续 PASS — 2026-12-09）
+- **主题**：落地 M4 第三阶段（由 Codex 编写代码、Antigravity 审计并完成三实例真实进程强杀回归）：覆盖灭杀员局中掉线交还原生 AI 接管、敌方浣熊局中掉线动态重算 `NumOfPlayers`/合作门人数与胜负复核、以及开局等待期掉线自动重抽或回退原版合作全部分支
+- **根因与修复（已证实）**：
+  1. 旧版在 `S.driverPawn` 失效时调用 `M.detach(true)`（`skipWrites=true`），跳过了 `leaveAttachMode`、重力/碰撞/CMC Tick 恢复及 `resumeExtermAI`，导致灭杀员掉线后变成无重力僵直雕像。
+  2. `Scripts/puppet.lua` 挂接 `BP_GameState_C:HandlePlayerLeftMidMission` 并辅以 `PlayerArray` 定时巡检（`config.disconnectFallback.pollIntervalTicks = 30`）：灭杀员掉线时先安全释放 `CarriedRaccoon`，经 `M.detach(false, true)` 完整恢复挂载/复制/物理与原生 AI 感知+大脑逻辑，并调用 `coopscale.applyVanillaCount(remCount)` 重平衡合作人数与门，经 `OC_ExterminatorAlert` 广播 `[AI接管|<rem>]`；敌方浣熊掉线时实时下调 `coopscale.apply(onlineCount)`、广播 `[人数变更|<enemyNow>]` 并立即复核 `coopscale.checkMatchEnd`（若全部对手掉线则平滑退出控制）；等待期掉线时在 `>=2` 人下自动回退随机重抽接替、`<2` 人下平滑退出预览并恢复自由浣熊。
+  3. `Scripts/coopscale.lua` 新增 `applyVanillaCount` / `applyClientVanillaMirror` 并在人数变化时重置结算诊断键；`Scripts/client.lua` 扩展 `OC_ExterminatorAlert` 钩子同步客机本地合作门人数并清理已断线操纵者的平滑状态。
+- **改动文件**：`Scripts/config.lua`（`0.80 -> 0.81`，新增 `disconnectFallback` 配置段）、`Scripts/coopscale.lua`、`Scripts/puppet.lua`、`Scripts/client.lua`。
+- **回归结果**：
+  - `deploy.ps1 -NoZip`：16/16 `[OK]`，SHA-256 100% 匹配
+  - `v0.81` 三实例真实进程强杀 3 轮连续回归（`verify_v081_disconnect.ps1 -Repeat 3`，每轮 3 场独立三实例强杀测试，共 9 场）：**3/3 连续全绿 PASS（33/33 子项全绿）**
+    - **SessionA（3P `1v2` 客机灭杀员强杀）**：3/3 检测延迟 `1.1s`，房主日志 `extermValid=true aiResumed=true`，`grav=1.00 / mm=1 / cmcTick=true / rep=true / att=nil / brain=true / numP=2`，原生 AI 唤醒后立即主动追捕移动 `813.8cm / 820.9cm / 816.5cm` 并成功抓起/入笼；存活客机收到 `[AI接管|2]` 且双端合作门均同步为 `cust=2`。
+    - **SessionB（3P `1v2` 敌方浣熊强杀）**：3/3 检测延迟 `1.1s`，双端 `BP_OneWayDoor_BarnDoor_C_0` 从 `isCoop=true,cust=2` 动态降级为 `isCoop=false,needCust=true,cust=1`，仅剩的 1 名浣熊逃脱后立即触发 `won=true` 零卡死。
+    - **SessionC（开局等待期强杀）**：3P→2P 强杀指定备战客机自动回退随机并重抽接替；2P→1P 强杀最后一名客机自动退出预览（`waiting=false active=false camMode=none`）并恢复 `NumP=1` 单人可开门。
+    - **健康度**：全部 9 场测试 `LuaErr=0 / DMP=0 / Crashes=0`，三端 `[VersionCheck]` 全部一致 `v0.81`；肉眼复查截图画面无陷地无穿模无悬空。
+- **证据路径**：
+  - 3 轮连续全绿：`tests\evidence\v0.81\v081_disconnect_3x_20261209_152521\`
+  - 首轮烟雾实证：`tests\evidence\v0.81\v081_smoke_20261209_152209\`
+  - Codex 编码记录：`tests\codex_runs\20261209_151046_Write_v081_m4_3_disconnect\`
+- **Gitee 测试分支**：`v0.81-test`（完整 M4 脚本树）
+
+
+---
+
+## v0.82（M4-4：修复开局在场/睡眠灭杀员地图原生 `Arrived=true` 自动接管 P1 + M4 连续 5 局无重启闭环 3/3 连续全绿 — 2026-12-09）
+- **主题**：落地 M4 最终闭环验收（由 Codex 编写修复代码、Antigravity 审计并执行连续 3 轮 × 5 局不重启闭环测试）：在 5 局连续换图测试中发现 `Map_Hideout_01` 等开局在场/睡眠灭杀员地图无法自动接管的真实 P1 并彻底修复，最终达成连续 3 轮 × 5 局（共 15 场对局）0 重启、0 人工修状态、0 崩溃、0 Lua 异常 100% 全绿
+- **根因与修复（已证实）**：
+  1. 日志（`M4_5MatchLoop_R2`）与 FModel 源码 `BP_GameState.cpp:L4098-4218` 双重证实：原版 `ExterminatorSpawnStatus == 1/2`（非货车进场，如 `Map_Hideout_01`、`Map_House_01B`、`Map_Office_01B`）会把预置灭杀员从场外 `(25000,-25000,-1943)` 直接瞬移至地图睡眠位并置 `ExterminatorRef->Arrived = true`，跳过 `LeavesVan` 动画且进入睡眠态（`spdXY == 0.0`）；而货车进场图（`Status == 0`）严格在 `MC_PlayVanExitMontage()` + `VanExitStepClear()` 完成后才置位 `Arrived = true`。旧版 `isExtermReadyAfterVanArrival` 仅检测 `LeavesVan` 或连续 6 次 `spdXY > 25.0`，从未读取原生 `actor.Arrived == true`，导致在睡眠图上跨局沿用随机/指定模式时永远不会自动接管。
+  2. `Scripts/config.lua` 递增版本至 `"0.82"`，新增 `detectNativeExtermArrived = true` 开关。
+  3. `Scripts/puppet.lua` 的 `isExtermReadyAfterVanArrival(e)` 在保留原有隐藏、挂载及 `isExtermLeavingVan` 保护后，安全读取 `actor.Arrived == true`（且要求离初始点 `>=350cm` 或初始点已在地图有效区域内），首次命中输出 `[ArrivalBaseline] 检测到灭杀员 ... 原生 Arrived=true 已就位` 日志并立即放行自动接管；关闭开关自动回退旧版位移+步行采样。
+- **改动文件**：`Scripts/config.lua`（`0.81 -> 0.82`，新增 `detectNativeExtermArrived = true`）、`Scripts/puppet.lua`（`isExtermReadyAfterVanArrival` 原生 `Arrived` 判定与日志）。
+- **回归结果**：
+  - `deploy.ps1 -NoZip`：16/16 `[OK]`，SHA-256 100% 匹配
+  - **M4 5 局连续无重启闭环验收（`tests\run_m4_loop.ps1` 连续 3 轮，共 15 场对局）**：**3/3 连续全绿 PASS（15/15 场 100% 全绿）**
+    - 每轮固定单次连续流程（全程 0 重启游戏、0 手动 `dgex toggle`、Host 与 Client1 PID 从第 1 局贯穿至第 5 局）：
+      - **Lobby**：3P `Map_Lobby` 打开原生任务板选 `[1] random`（`[LobbyMode]`）；
+      - **Match 1（`Map_Farm_01` 3P `1v2`）**：`[ModeCarry]` + `PreMatchWait` 预览 + 货车到达自动接管 + 双浣熊逃脱结算（`won=true`）；
+      - **Match 2（`Map_Farm_01` `RETRY_MISSION` + 局中真实强杀 `client2`）**：`[TravelGuard]` 5s 恢复 + `[ModeCarry]` + 真实 `Stop-Process -Force` 掉线兜底（C1 命中 **`ExtermDC -> AI 接管`** 且第 3 局自动清回对抗模式；C2/C3 命中 **`RaccoonDC 3->2`** 合作门降配至单人可开 + `won=true`）；
+      - **Match 3（`Map_House_01` 2P 换图 #1）**：`[ModeCarry]` + `PreMatchWait` + 自动接管 + `F1` 键位卡 + `won=true`；
+      - **Match 4（`Map_Office_01` 2P 换图 #2）**：`[ModeCarry]` + `PreMatchWait` + 自动接管 + `won=true`；
+      - **Match 5（`Map_Hideout_01` 2P 换图 #3，开局在场睡眠图）**：**3/3 连续命中 `noPreWait=True` + `[ArrivalBaseline] 原生 Arrived=true 已就位` 自动唤醒接管** + `ArmLen=400.0, sinkCm=-2.2cm` + `MOVESAMPLE` 平滑移动 `1011.9cm (maxStep=23.5~23.6cm)` + `BP_HideoutDoors_C / BP_VaultDoor_C` 单人可开 + `won=true`。
+    - **全会话健康度**：3/3 轮（15 场）全部 **`LuaErr=0 / DMP=0 / Crashes=0`**，三端 `[VersionCheck]` 一致 `v0.82`，肉眼复查 C1/C3 拼接截屏全部清晰无陷地无穿模。
+- **证据路径**：
+  - 连续第 1 轮全绿（含 `ExtermDC -> AI -> 下局恢复`）：`tests\evidence\v0.82\M4_5MatchLoop_v082_C1_20261209_155435\`
+  - 连续第 2 轮全绿（含 `RaccoonDC`）：`tests\evidence\v0.82\M4_5MatchLoop_v082_C2_20261209_155733\`
+  - 连续第 3 轮全绿（含 `RaccoonDC`）：`tests\evidence\v0.82\M4_5MatchLoop_v082_C3_20261209_160030\`
+  - Codex 编码记录：`tests\codex_runs\20261209_154211_Write_task\`
+- **Gitee 测试分支**：`v0.82-test`（完整 M4 16 脚本树）
+
+
+---
+
+## v0.83（M4 收尾方案 A：客机灭杀员接管同步至货车/沙发进场点 + 第 1 层 60Hz 丝滑度遥测与 UE5 `Shot`→MP4 录制套件上线 — 2026-12-09）
+- **主题**：落地人类拍板的方案 A（由 Codex 编写代码、Antigravity 审计）并同步建立第 1 层 60Hz 运动/相机/动画丝滑度遥测与 UE5 原生序列帧 MP4 短视频录制套件（[run_smoothness_qa.ps1](tests/run_smoothness_qa.ps1)），在 `0ms` 与 `clumsy 120ms + 1%` 丢包下对货车图（`Map_Farm_01`）与睡眠图（`Map_Hideout_01`）跑完 12 场 3 轮连续验收
+- **根因与实现（已证实）**：
+  1. `BP_Raccoon.cpp:L22477-22499 / L24388 / L24497` 证实原版 `BP_Raccoon_C` 提供服务器→客机可靠瞬移 `Warp Raccoon to Position Int(FVector)`（内调 `StopMovementImmediately()` + `server_SetPosition` + `NetReliable NetClient client_SetPosition`），配合 `USmoothSync` 的 `clearBuffer() / Teleport() / forceStateSendNextFrame()` 可彻底防止客机被 `SmoothSync` 拉回浣熊出生点。
+  2. `Scripts/config.lua` 递增至 `"0.83"`，新增 `syncRemoteSpawnToExterm = true` 开关。
+  3. `Scripts/puppet.lua` 在接管远程客机时通过 `driverPawn["Warp Raccoon to Position Int"](driverPawn, targetPos)` 将客机小胶囊体传送至 `exterm` 脚底并记录 `S.remoteSpawnTarget`，`clientReady` 握手阶段若因高延迟导致服务端坐标尚未刷新（`dist3D > 160cm`）则以 `S.remoteSpawnTarget` 为基准执行 Host-First 上抬，完整保留现有胶囊体握手与同帧重挂。
+  4. `Scripts/client.lua` 挂接 `BP_Raccoon_C:client_SetPosition`，在 `pendingWarpFlush` 中刷新 `SmoothSync` 并同步更新 `C.capSyncInitZ`（防跨楼层传送误判 `alreadyLifted`）及处理极低概率迟到传送补抬。
+- **改动文件**：`Scripts/config.lua`（`0.82 -> 0.83`，新增 `syncRemoteSpawnToExterm = true`）、`Scripts/puppet.lua`、`Scripts/client.lua`；测试套件新增 `tests\run_smoothness_qa.ps1` 及 `tests\DualAutoQA\Scripts\main.lua` 的 `GET_EXTERM_SPAWN` / `SMOOTH_SAMPLE`（8ms 逐帧 60Hz 采样）/ `CLIP_CAPTURE`（UE5 原生 `Shot`→`ffmpeg` 合成 MP4，规避隔离桌面 `gdigrab Error 5`）。
+- **回归结果**：
+  - `deploy.ps1 -NoZip`：16/16 `[OK]`，SHA-256 100% 匹配
+  - **`v0.83` 方案 A + 60Hz 丝滑度全量 12 场验证**（`{Map_Farm_01, Map_Hideout_01} × {0ms, 120ms+1%} × Repeat 3`）：
+    - **方案 A 客机进场传送**：**12/12 连续全绿 PASS**（`Map_Farm_01`: `d2Target=0.0~1.2cm`，距原二楼浣熊点 `36.9~59.5m`；`Map_Hideout_01`: `d2Target=0.0~5.9cm`，距原桌面浣熊点 `15.0m`；全部 12 场 `ArmLen=400.0, relZ=5.6, sinkCm=-2.2cm` 零陷地零回弹）。
+    - **60Hz 丝滑度遥测（每场 359~360 帧全速奔跑 `25.4~29.0m` + 连续转向 + 攻/手电/踢）**：**11/12 场全项零缺陷 PASS**（`dtP50/95/99 = 17/18/22ms`，`rubberband=0 / zOsc=0 / armSpikes=0 / yawSpikes=0 / animFlicker=0 / relZDrift=0.0cm`，`vel_xy=495.0` vs `anim_spd=494.1~494.9`，主客坐标差 P95 `48~128cm` 处于 `SmoothSync` 正常缓冲范围）。
+    - **60Hz 新抓出的动态细节（`Map_Farm_01_0ms_r1`）**：客机爬上 3m 高谷仓斜坡后半空跌落（`mm=3`，`Z=450->161`）经过距地 `73cm`/`24cm` 时，出现 **2 个单帧（`32ms`）** `exterm.Z` 贴地至 `167.1` 并在下一帧被 `relOff>12` 守卫立即拉回（`rubberband=0 / animFlicker=0 / armSpikes=0`），记为待观测 P3 细节。
+    - **MP4 短视频录制**：**4/4 PASS**（`Farm 0ms` 349KB、`Farm 120ms` 337KB、`Hideout 0ms` 258KB、`Hideout 120ms` 263KB，肉眼复查 120ms 农场与基地视频均流畅无黑屏）。
+    - **健康度**：全部 12 场 **`LuaErr=0 / DMP=0 / Crashes=0`**，主客 `[VersionCheck]` 一致 `v0.83`。
+- **证据路径**：
+  - 12 场全量报告与 4 段 MP4：`tests\evidence\v0.83\v083_full_3x_20261209_162807\`
+  - 首轮验证与视频：`tests\evidence\v0.83\v083_smoke2_20261209_162536\`
+  - Codex 编码记录：`tests\codex_runs\20261209_161736_Write_task\`
+- **Gitee 测试分支**：`v0.83-test`（完整 16 脚本树）
+
+
+---
+
+## v0.84（P1 修复：挂载接管期关闭灭杀员自身 SmoothSync + 平滑客机走/跑/停动画过渡 — 2026-12-09）
+- **主题**：修复人类实机试玩反馈的客机灭杀员走路像平移卡顿、走/跑/停动画切换不流畅 P1 问题（单主题修复，由 Codex 实施、Antigravity 审计并验证）
+- **根因（已证实）**：
+  1. FModel `BP_Exterminator.cpp:L1070, L1110` 与 `SmoothSyncPlugin.hpp:L28-59` 证实 `BP_Exterminator_C` 默认 `bReplicateMovement = false`，位置/朝向/速度均通过 `USmoothSync* SmoothSync` 同步；此前 `puppet.lua` 与 `client.lua` 仅关闭 `bReplicateMovement` 与 `CharacterMovement` Tick，遗漏了 `exterm.SmoothSync`。
+  2. 实机客机日志（`17:53:46` `[ClientAnimDiag #1/#2]`）与 30fps 实录视频（`client_move_before.mp4`）双证：连续满速奔跑 `dSpd=460` 时，每帧进入同步前 `preVel=(0,0,0)`、`preSpd=0.0`，说明 `exterm.SmoothSync::TickComponent` 每渲染帧回拉灭杀员位置并将速度归零，紧接着 `AnimBP_Human_C::BlueprintUpdateAnimation` 把动画 `Speed` 重置为 `0.0`，与 16ms Lua 写入高频打架导致脚步定格滑行。
+  3. 次级叠加：`client.lua:syncExtermAnimFromDriver` 对客机本机已平滑的 AutonomousProxy `dcmc.Velocity` 仍套用 `>70/<35` 硬门限与 `<25` 归零截断，造成起跑/刹停台阶感。
+- **改动文件**：`Scripts/config.lua`（`0.83 -> 0.84`，新增 `disableExtermSmoothSyncOnAttach = true`）、`Scripts/puppet.lua`（挂载期暂停/恢复 `exterm.SmoothSync`，含入笼交接与掉线 AI 兜底，远端速度零值位置差分补足）、`Scripts/client.lua`（控制端与观战端暂停/恢复 `exterm.SmoothSync`、本机客机去硬死区 `a=0.65` 平滑、`[ClientAnimDiag]` 新增 `ssTick` 诊断）。
+- **回归结果**：
+  - `deploy.ps1 -NoZip`：16/16 `[OK]`，SHA-256 100% 匹配
+  - **`v0.84` `Map_Farm_01` `{0ms, 120ms+1%} × Repeat 3`（6/6 连续全绿 PASS）**：
+    - 全部 6 场房主日志 `enterAttachMode: ok=true (ReplicateMovement=false SmoothSync=off)`，`[VersionCheck]` 一致 `proto=84`
+    - 全部 6 场客机日志 `[ClientAnimDiag #1/#2]` 彻底逆转：**`ssTick=false`**，`preVel` 从 `(0,0,0)` 恢复为 `(-449,209,0)`（与 `ecmcVel` 完全一致），**`preSpd` 从 `0.0` 恢复为 `494.99`**（与 `Speed=494.99` 精确匹配），起跑渐变 `44.4 -> 104.3 -> 495.0` 连续无断层
+    - 6/6 `OptionA` PASS + 6/6 `60Hz Smoothness` PASS（`rubberband=0 / zOsc=0 / armSpikes=0 / yawSpikes=0 / animFlicker=0 / relZDrift=0cm`），**`LuaErr=0 / DMP=0 / Crashes=0`**
+  - **人类实机双开试玩验收（2026-12-09 18:44）**：**通过** — 人类亲测确认 `v0.84` 客机灭杀员移动及走/跑/停动画已完全丝滑正常，彻底消除了此前 `v0.83` 的平移卡顿与脚步抽搐；同次试玩新发现被扑脸恢复后房主/灭杀员持续抽搐 P1（归入 `v0.85` 单主题修复）。
+- **证据路径**：
+  - 修复前 30fps 视频与逐帧表：`brain/ea441847-ac3c-460d-a316-902055b97700/scratch/client_move_before.mp4`、`client_move_sheet.png`
+  - `v0.84` 6 场全量报告与双端日志：`tests\evidence\v0.84\v084_smoothsync_20261209_181241\SMOOTHNESS_REPORT.txt`
+  - Codex 编码记录：`tests\codex_runs\20261209_180802_Write_task\`
+- **Gitee 测试分支**：`v0.84-test`（HEAD `8719f9c0`，完整 16 脚本树）
+
+
+---
+
+## v0.85（P1 修复：接管期间灭杀员 AI 复活守卫，消除被扑脸/眩晕恢复后持续抽搐 — 2026-12-09）
+- **主题**：修复人类 `v0.84` 实机双开试玩新发现的“灭杀员被浣熊扑脸恢复后站立不动也会持续左右 45° 抽搐” P1 问题（单主题修复，由 Codex 实施、Antigravity 审计并验证）
+- **根因（已证实）**：
+  1. 30fps 实录视频（`host_pounce_jitter.mp4`、`host_pounce_sheet.png`）与房主实时日志（`18:33:34.449 ExterminatorIsAttackAttached` → `18:33:39.378` 结束）证实被扑脸结束后灭杀员反复被猛拧左转 ~45° 并被 16ms 朝向同步拉回。
+  2. FModel `BP_Exterminator.cpp:L1673-1698` 证实：`ExterminatorIsAttackAttached` 结束进入 `RecoveringFromAttach` 延迟 `1.05s` 后，原版蓝图无条件调用 `GetAIController(this)->BrainComponent->RestartLogic()` 和 `TryKickAgain()`；同时 `BP_HumanAIController.cpp` 存在 8 处类似 `RestartLogic()` 及独立 3 秒循环触发的 `Timeline`（`RandomRotation`）/ `MoveInDirection` / `RotateToActorTimeline`（`L3936-3944` 每帧 `K2_SetActorRotation`）。
+  3. `CXXHeaderDump/AIModule.hpp:L1555-1565` 证实 `UBrainComponent` 仅暴露 `StopLogic / StartLogic / RestartLogic / IsRunning / IsPaused`；此前 `puppet.lua` 仅在接管瞬间停过一次 AI，运行期未监控 `BrainComponent:IsRunning()`，且 25 tick 清理间隔无法拦截被原版事件重新拉起的行为树与转向时间轴。
+- **改动文件**：`Scripts/config.lua`（`0.84 -> 0.85`，新增 `guardExtermAIWakeup = true`）、`Scripts/puppet.lua`（扩展 `pauseExtermAI` 覆盖全部 7 条控制器时间轴 + 2 条灭杀员时间轴并校验 `StopLogic`；新增逐帧零反射守卫 `guardExtermAIWakeup()` 挂在 `jailHandoff` 分支之后，检测到 `BrainComponent:IsRunning()`、任意转向/移动时间轴播放或 AI 旋转标志被改脏时当帧立即 `StopLogic` + `StopMovement` + `ClearFocus` + 停时间轴并输出 `[AIGuard]` 日志）。
+- **回归结果**：
+  - `deploy.ps1 -NoZip`：16/16 `[OK]`，SHA-256 100% 匹配
+  - **`v0.85` 真原版扑脸恢复专项 3 轮回归**（`tests\verify_v085_ai_guard.ps1`，`Map_Farm_01`，真调 `SetExterminatorAttackAttached_Int(true/false, enemy)` 覆盖房主×2 + 客机×1）：
+    - **3/3 轮全部 PASS**：每轮 `[AIGuard]` 均精准截获 `brainWoke=true` 以及 `MoveInDirection / Timeline`；站立 2.5s 采样（每轮 42~43 帧）**`maxYawDelta = 0.00°`**、**`brainTrue = 0`**、**`tlTrue = 0`**
+    - **退出接管 AI 恢复 `[ReleaseAI]` PASS**：`dgex toggle` 退出后 `grav=1.00 mm=1 spd=550.0 cmcTick=true rep=true att=nil brain=true`（原生 AI 正常恢复）
+    - **健康度**：**`LuaErr=0 / DMP=0 / Crashes=0`**，`host=v0.85, client=v0.85` 一致
+- **证据路径**：
+  - 修复前 30fps 实录与逐帧表：`brain/ea441847-ac3c-460d-a316-902055b97700/scratch/host_pounce_jitter.mp4`、`host_pounce_sheet.png`
+  - `v0.85` 3 轮专项报告与日志：`tests\evidence\v0.85\v085_ai_guard_20261209_185941\REPORT.txt`
+  - Codex 编码记录：`tests\codex_runs\20261209_184625_Write_task\`
+- **Gitee 测试分支**：`v0.85-test`（完整 16 脚本树）
+
+
+---
+
+## v0.86（P1/UX 修复：大厅选完地图后保留玩法选择条并放行房主 UI 鼠标模式数字键 — 2026-12-09）
+- **主题**：修复人类实机试玩反馈的“在大厅选完地图后无法选择模式，还是进图之后才选”问题（单主题修复，由 Codex 实施、Antigravity 审计并验证）
+- **根因（已证实）**：
+  1. `Scripts/puppet.lua` 旧版 `tickLobbyModeWatcher` 在检测到 `MissionSelect_UI` 关闭时无条件将 `S.menuState` 清零（`S.menuState = nil`）；玩家在任务面板点击选定地图后，游戏立即自动关闭任务面板，导致关板后按 `1/2/3` 全部无效、只能等到进图才再次弹窗。
+  2. `Scripts/dualtest.lua` 的 Layer 2 前台防串键在双开启动尚未 Alt-Tab 时 `D.hasFocusSignal == false`；房主打开 `MissionSelect_UI` 处于 Slate UI 模式（`pc.bShowMouseCursor == true`）时按键被 Slate 消费，`pc:IsInputKeyDown()` 返回 `false`，导致房主开板期间按 `0/1/2/3` 被误判为后台串键丢弃。
+- **改动文件**：`Scripts/config.lua`（`0.85 -> 0.86`，新增 `keepLobbyModePromptAfterMapSelect = true`）、`Scripts/puppet.lua`（挂接 `BP_PlayerController_C:Server_SetMissionInLobby` 并改造 `tickLobbyModeWatcher`：大厅任务面板关闭或捕获选定地图后若 `sessionPref.mode == nil`，保持 `S.menuState = "mode"` 与 `S.lobbyPostSelectWaitMode = true` 并循环提示 `[已选定地图！请按 1/2/3 选本局玩法再进地洞]` 直到选定）、`Scripts/dualtest.lua`（在 `ROLE == "HOST"`、`D.appFocused ~= false`、`pc.bShowMouseCursor == true` 时对非左键的 `modeMenu` 与 `num1..8` 放行）。
+- **回归结果**：
+  - `deploy.ps1 -NoZip`：16/16 `[OK]`，SHA-256 100% 匹配
+  - **`v0.86` 大厅选图后玩法选择 3 轮 + 跨图沿用端到端回归**（`tests\verify_v086_lobby_mode.ps1`）：
+    - **3/3 轮全部 PASS**：`Cycle 1 (random 1)`、`Cycle 2 (pick Host 2->1)`、`Cycle 3 (normal 3)` 均在 `MissionSelect_UI` 打开→未选关闭后连续命中 `任务面板已关闭且尚未选定玩法，继续保留大厅玩法选择条等待 1/2/3`，随后 1.5s 按键全部成功写入 `sessionPref.mode`
+    - **端到端进图沿用 `[E2E Carry-Over -> Map_Farm_01]` PASS**：大厅关板后按 `1` 选随机并切图至 `Map_Farm_01`，自动触发 `[ModeCarry] 进图自动沿用玩法: mode=random fromLobby=true` 零二次弹窗
+    - **健康度**：**`LuaErr=0 / DMP=0 / Crashes=0`**，`host=v0.86, client=v0.86` 一致
+- **证据路径**：
+  - `v0.86` 3 轮 + 端到端报告与双端日志：`tests\evidence\v0.86\v086_lobby_mode_20261209_192559\REPORT.txt`
+  - Codex 编码记录：`tests\codex_runs\20261209_191843_Write_task\`
+- **Gitee 测试分支**：`v0.86-test`（完整 16 脚本树）
+
+
+---
+
+## v0.87（P1/UX 修复：灭杀员开局等待期清理并持续抑制“钻入地洞”交互弹窗 + 预览跳过地下待命货车 — 2026-12-09）
+- **主题**：修复人类实机试玩反馈的“灭杀员等待的时候显示钻入地洞” P1/UX 问题（单主题修复，由 Codex 实施、Antigravity 审计并验证）
+- **根因（已证实）**：
+  1. FModel `BP_RaccoonBurrow.cpp:L1652-1670` 证实 `IsToollessInteractible_Int` 返回 `ShowPopupContext = true, PopupContext = 0x15`（“钻入地洞”）；任务开局 0–1.8s 玩家出生在地洞正上方/旁，`BP_Raccoon_C` 交互射线会立刻生成 `pc.w_ContextPopup`（`UI_Popup_InteractPrompt_C`）并显形 3D `pawn.InteractPrompt.Widget`。
+  2. `Scripts/client.lua` 旧版 `enterClientPreMatchWait` 从未调用 `setLocalActionLocked(myPawn, true)`（`DisableInteractionTrace = true`）、`ClearPopupContexts_Int()`、`ToggleBurrowControls_Int(false)` 或隐藏 `InteractPrompt.Widget`，导致客机等待期间持续命中地洞且弹窗常驻屏幕。
+  3. `Scripts/puppet.lua` 旧版 `enterPreMatchWait` 虽设了 `DisableInteractionTrace = true` 阻止后续射线，但从未对本机房主调用 `pc:ClearPopupContexts_Int()` / `ToggleBurrowControls_Int(false)` 或隐藏 `InteractPrompt.Widget`，导致进入等待前已生成的“钻入地洞”弹窗一直冻在屏幕上；同时首轮实测抓出 `tickPreMatchWait` 单层 `pcall` 读取带空格字段 `pc["W Context Popup Hint"]` 时短路跳过 `pc.w_BurrowControls` 的缺陷，二轮改为逐字段独立 `pcall` 的 `hasVisiblePreWaitPrompt(pc)` + `RemoveFromParent()` 彻底修复。
+  4. `Scripts/previewcam.lua` 同步收口：`anchorLocation` 与 `buildAnchors` 在 `skipUndergroundVanStart = true` 时按 `loc.Z <= -2000` 过滤地下待命货车（与 `trackVan()` 阈值对齐），防止预览起点或全景质心被地下货车拉偏。
+- **改动文件**：`Scripts/config.lua`（`0.86 -> 0.87`，`preMatchWait` 新增 `clearBurrowPrompt = true` 与 `skipUndergroundVanStart = true`）、`Scripts/puppet.lua`、`Scripts/client.lua`（新增 `clearLocalPreWaitPrompts` 与逐字段 `pcall` 的 `hasVisiblePreWaitPrompt`，在进入等待、周期巡检与本地接管时清弹窗/禁射线/隐 3D 提示，并在退出等待时完整恢复 `DisableInteractionTrace`）、`Scripts/previewcam.lua`。
+- **回归结果**：
+  - `deploy.ps1 -NoZip`：16/16 `[OK]`，SHA-256 100% 匹配
+  - **`v0.87` 主客双端地洞弹窗抑制 + 重注入自愈 + 货车到达接管/解除恢复 3 轮回归**（`tests\verify_v087_prewait_burrow.ps1`，`Map_Farm_01`）：
+    - **Cycle 1（客机等待）PASS**：地洞出生前实测 `ctxPop=valid(vis=4) ipHid=false` → 进入等待后 **`disableTrace=true ctxPop=nil ctxHint=nil burCtrl=valid(vis=1) ipHid=true camZ=285.0`** → 局中重注入自愈 PASS → 取消等待恢复 `disableTrace=false`（`ctxPop` 正常重现）；已采集并肉眼核验 `cycle1_client_prewait.png`。
+    - **Cycle 2（房主等待）PASS**：进入等待与局中重注入 `ToggleBurrowControls_Int(true)` + `InteractPrompt` 全部自动清理回 **`disableTrace=true ctxPop=nil burCtrl=valid(vis=1) ipHid=true camZ=285.0`**，取消等待恢复 `disableTrace=false`；已采集并肉眼核验 `cycle2_host_prewait.png`。
+    - **Cycle 3（客机等待 → 原生货车到达自动接管 → `dgex stop` 解除）PASS**：等待期与接管后全程零弹窗、`disableTrace=true`，解除接管后无损恢复 `disableTrace=false`。
+    - **预览与健康度**：`PreviewCam` 3/3 地面机位启动 + 1/1 货车自动追踪 PASS，**`LuaErr=0 / DMP=0 / Crashes=0`**，`host=v0.87, client=v0.87` 一致。
+- **证据路径**：
+  - `v0.87` 3 轮全绿报告、双端日志与截图：`tests\evidence\v0.87\v087_prewait_burrow_20261209_193701\REPORT.txt`
+  - Codex 编码记录：`tests\codex_runs\20261209_192803_Write_task\`、`tests\codex_runs\20261209_193519_Write_task\`
+- **Gitee 测试分支**：`v0.87-test`（完整 16 脚本树）
+
+
+---
+
+## v0.87-rc（M6 发布候选：全套最终回归全绿 + 好友双安装包与更新说明打包 + 推送 `v0.87-rc` — 2026-12-09）
+- **主题**：经人类决定暂不修踢击冒金星小项并跳过重型 M5、直接进入 M6 发布候选；对 `v0.87` 执行最终多维度 RC 回归全绿验证，更新 `deploy.ps1` 内置安装说明，生成并通过审计 `FriendPack_v0.87.zip`（8.49 MB）与 `ScriptsUpdate_v0.87.zip`（162.8 KB），编写 `RELEASE_NOTES_v0.87.md`，同步更新 `HANDOFF.md` 并推送 Gitee **`v0.87-rc`** 分支（严守红线未触碰 `master` / `latest.json`）
+- **最终 RC 回归矩阵结果（全部 `v0.87`，`0 LuaErr / 0 DMP`）**：
+  - **M1 核心 0ms 全矩阵**（`Map_House_01` / `Map_Farm_01` / `Map_Office_01` × `{Host, Client}`）：**84/84 全绿 PASS**（`tests\evidence\v0.87\m6_rc_m1_0ms_20261209_195334\SUMMARY.md`）
+  - **M4 5 局不重启连续闭环**（3P 大厅选玩法 → `Map_Farm_01` 1v2 → 重试 + 局中真实强杀掉线 → `Map_House_01` → `Map_Office_01` → `Map_Hideout_01` 睡眠图，肉眼核验拼图无陷地穿模）：**5/5 全绿 PASS**（`tests\evidence\v0.87\m6_rc_m4_recheck_20261209_200918\SUMMARY.txt`；注：此前首跑第 1 局获胜结算瞬间偶发一次 3 开主机无响应、`0 DMP / 0 LuaErr`，独立复跑一次性 5/5 全绿）
+  - **`clumsy 120ms + 1%` 丢包 + 60Hz 丝滑度**（`Map_Farm_01`）：**ALL PASS**（`OptionA d2Target=1.9cm, sinkCm=-2.2cm`，`60Hz 358 frames, rubberband=0 / zOsc=0 / armSpikes=0 / yawSpikes=0 / animFlicker=0 / relZDrift=0cm`，`tests\evidence\v0.87\m6_rc_120ms_smooth_20261209_200603\SMOOTHNESS_REPORT.txt`）
+  - **专项防回退**：`v0.85` 扑脸 AI 守卫（`m6_rc_aiguard_20261209_200651`）PASS、`v0.86` 大厅选图保留玩法 + 切图沿用（`m6_rc_lobby_20261209_200730`）PASS、`v0.87` 等待期清理地洞弹窗（`v087_prewait_burrow_20261209_193701`）3/3 PASS
+- **打包产物与审计**：
+  - `DGExterminatorPlay_FriendPack_v0.87.zip`（8.49 MB，24 项，16/16 Lua 脚本，0 违禁文件）
+  - `DGExterminatorPlay_ScriptsUpdate_v0.87.zip`（162.8 KB，18 项，16/16 Lua 脚本，0 违禁文件）
+  - `RELEASE_NOTES_v0.87.md`（好友安装、操作速查、自 `v0.69` 起变更说明与试玩反馈点）
+- **Gitee 发布候选分支**：`v0.87-rc`（等待人类与好友实机联机验收后决定是否合并发布至 `master` + `latest.json`）
+
+
+---
+
+## v0.88（方案 A：单向门踹门严格遵循原版 `ExterminatorCanBreachOneWay` 与可解锁侧规则 — 2026-12-09）
+- **主题**：修复玩家实机反馈的“无法从其中一面打开的单向门状态异常”问题；经人类批准采用**方案 A**（严格遵循原版 `ExterminatorCanBreachOneWay` 突破规则，同时支持站在单向门可解锁一侧时按 H 干净解锁并开门，禁止对不可突破单向门跌落到 `TriggerDoor` 破坏门状态）。由 Codex 实施，Antigravity 审计并验证。
+- **根因（已证实）**：
+  1. FModel `BP_Door.cpp:L73, L85, L776-812, L1175-1186, L1209-1267` 与实机日志（`Map_Office_01` 上 `BP_Door_Office_01_C_1`）证实：原版 `BP_Door_C` 仅当 `ExterminatorCanBreachOneWay && IsOneWayDoor` 时允许灭杀员通过 `InteractWithDoor_Int(exterm, nil, true)` 破除单向门（`Label_7809`）；若 `ExterminatorCanBreachOneWay == false`，原版拒开并播放 `LockedShake()`（`Label_7093`）。
+  2. `Scripts/skills.lua` 旧版 `M.kickDoorsNear` 未检查 `d.IsOneWayDoor == true`，导致 `InteractWithDoor_Int` 正确拒开后跌落到 `d:TriggerDoor(0.25, ctrl, true)` 强写 `doorIsOpen=true` 却遗留 `IsOneWayDoor=true` 与单向门阻挡子组件，造成后续再踢异常；且 `M.kick` 末尾无命中提示会覆盖门阻挡提示。
+- **改动文件**：`Scripts/config.lua`（`0.87 -> 0.88`，新增 `respectOneWayDoorBreach = true`）、`Scripts/skills.lua`（`M.kickDoorsNear` 增加 `IsOneWayDoor`、`ExterminatorCanBreachOneWay` 与 `OneWayDoorInteract.ChildActor:IsOnUnlockSide` 判定；不可从该侧踹开时调用 `LockedShake()` 并返回 `blockedReason="oneway"` 交由 `M.kick` 经 `notifyKickFeedback` 向本机/客机灭杀员提示“单向门无法从这一侧踹开”；可解锁侧通过 `DeactivateObstacle_Int` + `MC_OneWayDoorUnlocked` + `UnlockDoubleDoorPartner` + `InteractWithDoor_Int` 干净开启；可突破单向门仅走 `InteractWithDoor_Int` 不再跌落 `TriggerDoor`）。
+- **回归结果**（`tests\verify_v088_oneway_door.ps1`，`Map_Office_01`）：
+  - `deploy.ps1 -NoZip`：16/16 `[OK]`，SHA-256 100% 匹配
+  - **封锁侧不可突破单向门（`BP_Door_Office_01_C_2`，`ow=true, cb=false, onUnlock=false`）连续 3 轮（Host × 2 + Client × 1）PASS**：`doorIsOpen=false`、`IsOneWayDoor=true`、`跳过不可从该侧踹开的单向门` 日志每次 `+1`，`round1_oneway_blocked_host.png` / `round3_oneway_blocked_client.png` 肉眼确认门保持关闭且无陷地穿模。
+  - **同扇门可解锁侧（`onUnlock=true`）PASS**：`doorIsOpen=true`、`IsOneWayDoor=false`、`从可解锁侧打开单向门` 日志 `+1`，`testA_oneway_unlockside_opened.png` 确认门完全推开。
+  - **原版允许突破的单向门（`BP_Door_Office_01_C_4`，`cb=true`）PASS**：`doorIsOpen=true`、`IsOneWayDoor=false`、`已破除并踹开单向门` 日志 `+1`。
+  - **普通未锁门（`BP_Door_Office_01_C_0`）PASS**：正常踹开 `doorIsOpen=true`。
+  - **健康度与版本**：`HostLuaErr=0 / ClientLuaErr=0 / DMP=0`，`[VersionCheck]` 主客机 `proto=88` 一致。
+- **证据路径**：
+  - 报告、双端日志与截图：`tests\evidence\v0.88\v088_oneway_door_20261209_210853\REPORT.txt`
+  - Codex 编码记录：`tests\codex_runs\20261209_210140_Write_task\`
+- **Gitee 测试分支**：`v0.88-test`（`HEAD=108003aa404aeb9ae572f7e55295c83388b723bf`，完整 16 脚本树）
+
+
+---
+
+## v0.89（UX 修复：灭杀员空间警报 3D 标点文案改写，取代原版浣熊视角的“灭杀员 / 好友在监狱” — 2026-12-09）
+- **主题**：响应人类实机试玩反馈（“灭杀员发现浣熊的动静的时候，提示标记上面写的还是灭杀员是不是不太合适，换一种表达”），在灭杀员本机事件驱动改写 3D 警报标点标题文案，且不触碰距离文本控件、不影响普通浣熊玩家视角。由 Codex 实施，Antigravity 审计并验证。
+- **根因（已证实）**：
+  1. FModel（`BP_PlayerController.cpp:L3514-3735`、`BP_SPS_WidgetActor.hpp`、`WBP_SPS_Icon.hpp`、`S_SPS_IconSettings.hpp`）与 `Map_Office_01` 实机探针证实：`Scripts/alerts.lua` 复用了原版 `DT_SPS_DefaultIcons` 的 `e_PingType = 5`（`Exterminator`）、`14`（`Exterminator_Long`）与 `13`（`Jailbreak`），原版面向浣熊队友分别显示 **`"灭杀员"`**、**`"灭杀员"`**、**`"好友在监狱"`**。
+  2. 实机控件探针进一步证实：`BP_SPS_WidgetActor_C.SmartPingWidget`（`WBP_SPS_Icon_C`）中 `w.Text` 为标题控件、`w.TextBlock_11` 为距离绑定控件；在标点生成后改写 `w.Text:SetText(FText(...))` 与 `a.Settings` / `w.Settings` 的 `DisplayName_28_33BE8D9443778996E4507E85D0BEC6D2` 后可长期保持不被 `Tick` 覆写。
+- **改动文件**：`Scripts/config.lua`（`0.88 -> 0.89`，`alerts` 新增 `rewritePingLabels = true` 与可自定义文案表 `pingLabels`：`监控警报 / 入侵警报 / 有人撬笼 / 动物示警 / 可疑动静`）、`Scripts/alerts.lua`（新增纯事件驱动的 `resolvePingLabel`、`applyLocalPingLabels` 与 `scheduleRewritePingLabel`，在房主本机 `emitHostAlert` 及主客通用 `onClientPingReceived` 收到 `onlyLocal=true` 警报后 16/80/220ms 改写灭杀员本机 `BP_SPS_WidgetActor_C` 标题与 `Settings.DisplayName`，带 `labelsAtSchedule` 表引用校验防换图/退接管陈旧回调，去重记录 `[Alerts][PingLabel]` 日志，绝不改写 `TextBlock_11` 且普通浣熊 `A.localActive=false` 零干预）。
+- **回归结果**（`tests\verify_v089_ping_labels.ps1`，`Map_Farm_01`）：
+  - `deploy.ps1 -NoZip`：16/16 `[OK]`，SHA-256 100% 匹配
+  - **连续 3 轮 × 5 类警报（Round 1 房主灭杀员 / Round 2 客机灭杀员 / Round 3 房主灭杀员）15/15 全绿 PASS**：
+    - `sound_noise`（`pt=14, subFlag=false`）→ **`可疑动静`**（3/3 PASS）
+    - `sound_animal`（`pt=14, subFlag=true`）→ **`动物示警`**（3/3 PASS）
+    - `strong_other`（`pt=5, subFlag=false`）→ **`入侵警报`**（3/3 PASS）
+    - `strong_elec`（`pt=5, subFlag=true`）→ **`监控警报`**（3/3 PASS）
+    - `cage`（`pt=13`）→ **`有人撬笼`**（3/3 PASS）
+    - `TextBlock_11`（距离控件）全部保持未改写；主屏带 HUD 实机截屏 `round1_host_sound_noise_hud.png` 肉眼确认红色标点图标正上方清晰显示 **`可疑动静`**。
+  - **负向防误伤测试（退出接管后普通浣熊视角 `pt=5`）PASS**：保持原版 **`灭杀员`**。
+  - **健康度与版本**：`HostLuaErr=0 / ClientLuaErr=0 / DMP=0`，`[VersionCheck]` 主客机 `proto=89` 一致。
+- **证据路径**：
+  - 报告、双端日志与 HUD 截屏：`tests\evidence\v0.89\v089_ping_labels_20261209_211731\REPORT.txt`、`round1_host_sound_noise_hud.png`
+  - Codex 编码记录：`tests\codex_runs\20261209_211205_Write_task\`
+- **Gitee 测试分支**：`v0.89-test`（`HEAD=7611207bc64daf8d0e3bb0791ef3e195e03f89e9`，完整 16 脚本树）
+
+
+---
+
+## v0.89 正式发布（Gitee `master` + `latest.json` — 2026-12-09 21:21:55）
+- **批准状态**：人类明确下达「发布」指令后执行 `publish_gitee.ps1` 正式上线 `master`。
+- **产物与校验**：
+  - `DGExterminatorPlay_ScriptsUpdate_v0.89.zip`（164.9 KB，18 项，16/16 Lua 脚本，0 违禁文件，SHA-256 `BD3C34DDB4D008D9EF72E32C234AAE70F79516DE907764CE4C8D17573E1C9B84`）
+  - `DGExterminatorPlay_FriendPack_v0.89.zip`（8.5 MB，24 项，16/16 Lua 脚本，0 违禁文件）
+  - 免登录公开 Gitee v5 API 校验：`latest.json` `version="0.89"`、`scriptsSha256` 与远端 `dist/scripts_latest.zip` SHA-256 100% 匹配（`168847` bytes，`baseMode=chunks` 11 分片）；`一键安装更新灭杀员Mod.bat` `DGEX_DRYRUN=1` 退出码 `0`。
+
+
+---
+
+## v0.90（P1 修复：客机灭杀员投掷被眩晕打断后按 Q 永久无法拾取 & 销毁态道具干扰过滤 — 2026-12-09）
+- **主题**：响应人类好友实机联机反馈（「客机作灭杀员前面一切正常，后面突然按 Q 无法拿起东西」），依据实机 `UE4SS.log` 与 FModel `BP_Exterminator.cpp/.json` 完整证实 5 环根因并修复；全流程 3 轮 Codex 编码、Antigravity 审计与双开自动实测。
+- **根因（全部已证实）**：
+  1. **客机预测清空制造“永久空手幽灵失步”**（实机 `UE4SS.log:L976-1169` + `BP_Exterminator.json:L2176`）：`exterm.Throwing` 无 `Net` 复制标志（客机恒为 `false`）；客机按 `Y` 投掷后 `client.lua:L2075/L2901` 仅过 `0.22s` 便无条件本地清空 `PickedUpItemRightHand:SetStaticMesh(nil)`。当投掷在 `0.64s` 后被浣熊扑脸/眩晕打断时（实机 `22:05:29.950 -> 22:05:30.594`），原版 `OnInterrupted_982C0D88` 仅清 `Throwing=false` 而保留 `ItemHeldRightHand`，房主仍认为满手、而客机网格已被清空且因 `ItemHeldRightHand` 无变更不会重发 `OnRep_ItemHeldRightHand()`。此后 30+ 次按 `Q` 全部在房主端被 `holdingItem/hasMesh` 拦截且 `util.runQuietNotify` 吞掉了提示，客机按 `Y` 也误报“手里没有可投掷的物品”；直到 `22:09:34` 抓捕浣熊触发 `ForceClearHeldItem_Int()` 才意外恢复。
+  2. **原版 `Throwing` 6 秒看门狗死代码 + 自由投掷清理分支漏网**（`BP_Exterminator.cpp:L1640` + `skills.lua:L1651/L1785`）：原版看门狗算成 `LastThrowStart - UtcNow > 5.8`（恒为 `-6.0`），若 `Throwing` 卡住 `true`，`skills.throwItem` 因 `if not after.throwing` 跳过 `clearHeldItemVisualAndState`。
+  3. **异步拾取蒙太奇盲置 `holdingItem=true` 且静默失败**（`BP_Exterminator.cpp:L6665-6718` + `skills.lua:L875-929`）：原 `PickUpItem_Int(item, false)` 依赖动画 `AnimNotify("PickUp")` 异步生效，却立刻盲置 `state.holdingItem=true`；改用原版 `SkipAnimation=true`（`Label_61491` 同帧执行 `Server_HandlePickUpItem` + `TryPutOnHeldHeadwear` + `ClearMovingToItem_Int`）并以实际 `hasMesh` 验证结果。
+  4. **拾取候选道具未过滤无效/不可拾取道具**（`skills.lua:L823-860`）：未过滤 `Default__`、已附加、隐藏、`CoOpCarry` 及 `NeverPickUp` 标签道具。
+  5. **UE5 `K2_DestroyActor()` 销毁态僵尸 `BP_PhysicsItem_C` 60s 内仍被选作最近候选（首轮 `v0.90` 实测抓获）**：`Server_HandlePickUpItem` 销毁已拾取道具后，`item:IsValid()` 在 60s GC 前仍返回 `true`（仅 `IsActorBeingDestroyed()==true` 且 `RootComponent=nil` 坐标坍缩为 `(0,0,0)`），导致二次拾取持续选中已销毁的 `BP_PhysicsItem_C_0`。
+- **改动文件**：
+  - `Scripts/config.lua`：`version = "0.89" -> "0.90"`，新增开关 `fixHeldItemDesync = true`。
+  - `Scripts/client.lua`：新增 `resyncClientHandVisual(exterm)`（始终维持 `PickedUpItemRightHand` `HiddenInGame=false / Visibility=true` 以防原生 `OnRep_ItemHeldRightHand` 不恢复可见性，空手仅隐藏 `PickedUpItemRightHandGlow`）；启用开关时禁用破坏性的 `+0.22s pendingClearHandAt` 预测清空；在 `Q`/`Y` 与眩晕结束时触发手部显示同步，不再仅靠本地空网拦截客机按 `Y`。
+  - `Scripts/skills.lua`：新增 `clearStaleThrowingIfIdle`、`isPickupCandidate`（含 `IsActorBeingDestroyed()`、`K2_GetRootComponent()`、`IsHidden()`、`GetWorld()`、`CoOpCarry`、`NeverPickUp` 过滤）、`findNearbyItemCandidates`（按距离排序尝试前 3 个有效候选）、`notifyDriverFeedback`；`pickUpItem` 改为同步 `PickUpItem_Int(item, true)` + 实测 `hasMesh` 验真 + 残留手部状态先行清理；`throwItem` 补齐 `1300ms` 打断回同步回调与 `ForceThrowItem_Int` 后无条件 `ForceClearHeldItem_Int()`；`clearHeldItemVisualAndState` 同样保持 `PickedUpItemRightHand` 可见标志为开。
+  - `Scripts/puppet.lua`：向 `skills.pickUpItem` 透传 `S.driverPawn` 作为第 3 参数以供反馈/校验。
+- **回归结果**（`tests\verify_v090_client_pickup.ps1`，`Map_Farm_01`，连续 2 遍 × 3 轮 = 6 轮全绿 PASS）：
+  - `deploy.ps1 -NoZip`：16/16 `[OK]`（`forbidden=[]`），SHA-256 100% 同步至本机游戏目录。
+  - **Run 1（`22:27:00`）& Run 2（`22:31:08`）全部 PASS**：
+    - **Round 1（客机灭杀员：拾取 → 瞄准投掷 120ms 后眩晕打断 → 手部同步 → 自由投掷清空 → 二次拾取）**：2/2 **PASS**（打断后主客双端均保持 `SM_Env_Plant_Cabbage_01 vis=true hid=false`，日志 `[TRACE Y] 投掷疑似被打断，已将 holdingItem 恢复同步为 true`；随后自由投掷双端同步归空；再次按 Q 跳过已销毁 `BP_PhysicsItem_C_0` 成功拾起 `BP_PhysicsItem_C_1`）。
+    - **Round 2（客机灭杀员：注入卡死 `Throwing=true` → 按 Y 清空 + 再次注入卡死 → 按 Q 自愈拾取 → 投掷）**：2/2 **PASS**（`[HeldSync] 清理残留 Throwing=true 标志` 两次准确触发，主客同步拾起 `SM_Env_Plant_Carrot_01` 并 cleanly 投出）。
+    - **Round 3（房主灭杀员：拾取 `SM_Prop_Plant_09` → 投掷 → 二次拾取 `SM_Prop_DeskLamp_07`）**：2/2 **PASS**。
+  - **视觉与相机审计**：Run 2 开阔空地 `HighResShot`（`camDist=423.6`, `armLen=400.0`）肉眼确认客机右手清晰持绿卷心菜（`round1_client_holding_visible.png`）、房主右手清晰持台灯（`round3_host_holding_visible.png`），双脚稳踩地面，0 陷地、0 穿模、0 悬空。
+  - **健康度与版本**：2 遍均 `HostLuaErr=0 / ClientLuaErr=0 / DMP=0`，`[VersionCheck]` 主客机 `proto=90` 一致。
+- **证据路径**：
+  - 报告、双端日志与开阔空地手持截屏：`tests\evidence\v0.90\v090_client_pickup_20261209_222700\REPORT.txt`、`tests\evidence\v0.90\v090_client_pickup_20261209_223108\REPORT.txt`、`round1_client_holding_visible.png`、`round3_host_holding_visible.png`
+  - Codex 编码记录：`tests\codex_runs\20261209_221548_Write_task\`、`20261209_221953_Write_task\`、`20261209_222424_Write_task\`
+- **Gitee 测试分支**：`v0.90-test`（`HEAD=b8c621adac80dcb654b1ef1bd07681c752232ea8`）
+
+
+---
+
+## v0.90 正式发布（Gitee `master` + `latest.json` — 2026-12-09 22:36）
+- **批准状态**：人类明确下达「正式发布」指令后执行 `publish_gitee.ps1` 正式上线 `master`。
+- **产物与校验**：
+  - `DGExterminatorPlay_ScriptsUpdate_v0.90.zip`（166.8 KB，18 项，16/16 Lua 脚本，0 违禁文件，SHA-256 `126064A85319A831D723DD02B7B430EB1C0901A9F59F0DD490FE1B36E97460F8`）
+  - 免登录公开 Gitee v5 API 校验：`latest.json` `version="0.90"`、`scriptsSha256` 与远端 `dist/scripts_latest.zip`（`170799` bytes）SHA-256 100% 匹配；`一键安装更新灭杀员Mod.bat` `DGEX_DRYRUN=1` 识别 `v0.90` 并通过自检。
+
+
+---
+
+## v0.91（合并 `v0.90` + 全 13 图有效地图全貌电影运镜巡礼并正式发布至 `master` — 2026-12-09 22:56:57）
+- **主题**：将独立特性分支 `feat-preview-flythrough`（全 13 张正式图 47 段有效区域电影运镜 + 13 段警报追焦）无损合并到正式版 `v0.90`（客机投掷被打断手部防失步与拾取验真）之上，升版为 **`v0.91`** 并经人类明确批准正式发布至 Gitee `master` + `latest.json`。由 Codex 实施，Antigravity 逐帧视觉审计、双开 E2E 回归与发布核验。
+- **根因（已证实）**：
+  1. FModel 全 13 图实机普查证实，旧版 `previewcam.lua` 默认第 1 机位对准地图边界外 **50~155m 的虚空待命货车**（`Z=+25~+125`，未被 `Z<=-2000` 过滤），“场地全景”又将地图外货车纳入中心点且 `Z+820` 在 6 张室内封顶图穿出灰色平顶，“铁笼/大门”盲目 360° 穿墙旋转。
+  2. 全 13 图实机 60 帧首审进一步发现 4 张封闭室内图（`Map_Office_01 / 01B / 02`、`Map_Hideout_01`）的原版 `BP_VanPath` 本身藏在未贴图外墙虚空盒内，以及 `Map_Farm_02B` 树冠、`Map_School_01` 二层隔墙、`Map_School_02` 铁丝网、`Map_House_01` 车库、`Map_House_02` 屋顶 5 处遮挡/构图瑕疵，二轮全部精修并肉眼复审通过。
+  3. 双开 E2E 顺手抓出固定 `dtSec = 0.016` 在低帧/后台窗口导致运镜半速慢放的问题，在 `previewcam.lua` 内改用 `os.clock()` 真实挂钟差彻底根治。
+- **改动文件**：
+  - `Scripts/config.lua`：`version = "0.90" -> "0.91"`，完整保留 `v0.90` 的 `fixHeldItemDesync = true`，在 `preMatchWait` 新增 `cinematicFlythrough = true`、`autoCycleShots = true`、`shotDurationSec = 7.0`。
+  - `Scripts/previewpresets.lua`（新增第 17 脚本）：13 张正式图共 47 段实机校准运镜剧本 + 逐图警报追焦配置（7 张室外图航拍+正门车道；6 张室内图明亮大厅/中庭/街景内横推；4 张封闭室内图警报改用 `endcam_push` 大厅慢推）。
+  - `Scripts/previewcam.lua`：重构为 `easeInOutSine` + 真实挂钟 `os.clock()` 自动连播 + 电影直切 + `endcam_push` / 样条末段追焦引擎，100% 兼容原有外部接口。
+  - `deploy.ps1`：更新校验脚本计数 `16 -> 17` 与内置安装说明。
+- **回归与发布校验结果**：
+  - **全 13 图 × 60 帧实机视觉终审（`feat-preview-flythrough`）**：**60/60 PASS**，0 虚空、0 穿墙、0 树冠遮挡、`HostLuaErr=0 / DMP=0`（`DGExterminatorPlay_feat_preview\tests\evidence\v0.90\audit_13maps_20261209_224243\sheet_A_outdoor_7maps.png`、`sheet_B_indoor_6maps.png`）。
+  - **合并后 `v0.91` 双开 E2E 回归（`tests\verify_v091_merged_e2e.ps1`，`Map_Farm_01`）**：**3/3 PASS**（Cycle 1 客机 8.2s 真实挂钟自动切镜 `1/4 -> 2/4` + 空格切 `3/4`；Cycle 2 房主 `1/4 -> 2/4`；Cycle 3 客机 `vanOnWay=true` 追焦 → 无缝接管 → `dgex stop` 释放），`HostLuaErr=0 / ClientLuaErr=0 / DMP=0`，`[VersionCheck] proto=91` 一致。
+  - **打包与公开 API 核验**：
+    - `deploy.ps1`：17/17 `[OK]`，SHA-256 100% 同步至本机 Steam 游戏目录；
+    - `DGExterminatorPlay_ScriptsUpdate_v0.91.zip`（171.4 KB，`175541` bytes，19 项，17/17 Lua 含 `previewpresets.lua`，0 违禁文件）与 `DGExterminatorPlay_FriendPack_v0.91.zip`（8.5 MB，25 项，17/17 Lua，0 违禁文件）；
+    - 免登录公开 Gitee v5 API 核验：`latest.json` `version="0.91"`（`updatedAt="2026-12-09 22:56:57"`）、`manifestShaMatch=True`、`remoteZipShaMatch=True`、`remoteLuas=17`、`hasPresets=True`、`baseMode=chunks`（11 分片）；`一键安装更新灭杀员Mod.bat` `DGEX_DRYRUN=1` 退出码 `0`（识别 `v0.91`）。
+- **分支与证据**：
+  - Gitee 特性分支：`feat-preview-flythrough`（`9e435fcf`）
+  - Gitee 合并源码快照分支：`v0.91-test`（`70ee6d9b`，完整 17 脚本 + `deploy.ps1`）
+  - Gitee 正式发布：`master` (`latest.json` + `dist/scripts_latest.zip`)
+  - 合并 E2E 证据：`tests\evidence\v0.91\e2e_dual_flythrough_20261209_225539\REPORT.txt`
+
+
+---
+
+## v1.00 正式里程碑封板与严格归档（2026-12-10）
+- **主题**：经人类拍板方案 A，基于已验证全绿的 `v0.91` 实行严格零逻辑冻结，升级版本号至 **`"1.00"`**（`netbridge.PROTO = 100`，保持与 `v%.2f` 及 `log_check.ps1` 100% 兼容），补齐云端完整源码归档、不可变 Git Tag / Gitee Release、历史独立归档包与本地 `GoldMaster` 带 SHA-256 冷备母盘。
+- **改动文件**：
+  - `Scripts/config.lua`（由 Codex 派单 `20261210_001333_Write_v100_bump` 执行）：仅第 4 行 `version = "0.91" -> "1.00"`（其余 16 个 Lua 脚本逐字节与 `v0.91` 一致）。
+  - `installer_template.bat`：脚本完整性校验下限由 `12` 提升至 `17`，并补齐 `0`（玩法菜单）、`空格`（等待期运镜切机位）、`F1`（键位速查卡）提示。
+  - `RELEASE_NOTES_v1.00.md`（新建）：正式版安装/操作/全特性发布说明。
+  - `HANDOFF.md`：更新至 `v1.00` 归档与发布状态。
+- **校验与归档**：
+  - `deploy.ps1`：17/17 脚本 `[OK]`、0 违禁 API、本机游戏目录 SHA-256 100% 同步；生成 `DGExterminatorPlay_ScriptsUpdate_v1.00.zip`（171.4 KB）与 `DGExterminatorPlay_FriendPack_v1.00.zip`（8.5 MB）。
+  - 双开加载校验：Host/Client 均成功加载 `DGExterminatorPlay v1.00 已加载`、`0 DMP / 0 Lua 异常`（因本机 Steam 当时未启动，经人类确认跳过在线联机冒烟，直接执行严格存档发布）。
+  - 云端归档与发布：Gitee `release/v1.00` 完整源码+文档快照分支 + 不可变 Tag `v1.00` + Gitee Release `v1.00` + 关闭旧 PR #2 + `master` 正式发布（`latest.json`、`dist/scripts_latest.zip` 与历史只读包 `dist/archive/DGExterminatorPlay_ScriptsUpdate_v1.00.zip`）。
+  - 本地冷备母盘：`default-workspace\Archives\DGExterminatorPlay_v1.00_GoldMaster\`（含脱敏源码、60 帧全图审计图、双安装包、安装器、`SHA256SUMS.txt`、`MANIFEST.json`），历史 `v0.53–v0.91` 旧 zip 无损归拢至 `Archives\legacy_zips\`。
