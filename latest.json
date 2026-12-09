@@ -1,10 +1,10 @@
 {
-    "version":  "0.69",
-    "updatedAt":  "2026-12-08 20:46:14",
-    "changelog":  "v0.69: 合并 v0.69-test（客机攻击动画本地预测与进度对齐、技能包携带客机镜头朝向、远程延迟距离补偿、clientReady 版本握手提示、硬换图后 EnhancedInput 左键补回）并补全退出/换图状态清理与静态校验",
+    "version":  "0.76",
+    "updatedAt":  "2026-12-09 09:42:56",
+    "changelog":  "v0.76: 修复客机灭杀员陷地(v0.70)、手电筒光束熄灭与跨端同步(v0.71)、原生攻击动画16ms中断与近距双重击飞(v0.72)、1v1原版胜负结算提示(v0.73)、客机无缝换图60s冻结(v0.74)、接管休眠灭杀员自动唤醒(v0.75)、近战武器防误伤隐身驱动者(v0.76)",
     "scriptsPath":  "dist/scripts_latest.zip",
-    "scriptsSha256":  "8CA581834BEF8EE3F4458971C27D9923FE525808BF448B8F92D418402FFF8F8A",
-    "scriptsSizeBytes":  126388,
+    "scriptsSha256":  "E7B6AE26454AE0F6F23A270CAEE4167D687588D78639F78B8932B1252DBA4C3A",
+    "scriptsSizeBytes":  137511,
     "baseMode":  "chunks",
     "baseUrl":  "",
     "baseParts":  [
