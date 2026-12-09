@@ -1,10 +1,10 @@
 {
-    "version":  "0.91",
-    "updatedAt":  "2026-12-09 22:56:57",
-    "changelog":  "v0.91: 合并正式版v0.90（投掷被打断手部防失步与拾取验真）+ 全13张正式图有效地图全貌电影运镜巡礼（47段精调路线、自动连播、空格切镜、封闭室内图警报大厅慢推，彻底告别看虚空）",
+    "version":  "1.00",
+    "updatedAt":  "2026-12-10 00:19:51",
+    "changelog":  "v1.00 Official Release: Frozen gold master based on verified v0.91 (13/13 maps, 47-shot cinematic flythrough, 1v1-1v3 loop, mid-match AI fallback, updated 17-script installer)",
     "scriptsPath":  "dist/scripts_latest.zip",
-    "scriptsSha256":  "476B8C918E112667C9B8FB62EFE621E3F426478B416AAA3B8E2591C550CAE369",
-    "scriptsSizeBytes":  175541,
+    "scriptsSha256":  "FB4B89DBED5954C35553104E97FFF5683D70CF3749CF4FDB5839AE36D7E36B94",
+    "scriptsSizeBytes":  175540,
     "baseMode":  "chunks",
     "baseUrl":  "",
     "baseParts":  [
