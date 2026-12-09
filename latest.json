@@ -1,10 +1,10 @@
 {
-    "version":  "0.76",
-    "updatedAt":  "2026-12-09 09:42:56",
-    "changelog":  "v0.76: 修复客机灭杀员陷地(v0.70)、手电筒光束熄灭与跨端同步(v0.71)、原生攻击动画16ms中断与近距双重击飞(v0.72)、1v1原版胜负结算提示(v0.73)、客机无缝换图60s冻结(v0.74)、接管休眠灭杀员自动唤醒(v0.75)、近战武器防误伤隐身驱动者(v0.76)",
+    "version":  "0.87",
+    "updatedAt":  "2026-12-09 20:18:57",
+    "changelog":  "v0.87正式发布：全13张常规图支持+1v1/1v2/1v3多人局+大厅选图联动选玩法+开局等待期预览与清地洞弹窗+局中掉线AI/降配兜底+客机SmoothSync丝滑移动+扑脸后防AI复活抽搐",
     "scriptsPath":  "dist/scripts_latest.zip",
-    "scriptsSha256":  "E7B6AE26454AE0F6F23A270CAEE4167D687588D78639F78B8932B1252DBA4C3A",
-    "scriptsSizeBytes":  137511,
+    "scriptsSha256":  "47AE159DAF5C622E4B0DD49C50AC7E01663698577B059929D2349CEF52B815B8",
+    "scriptsSizeBytes":  166715,
     "baseMode":  "chunks",
     "baseUrl":  "",
     "baseParts":  [
