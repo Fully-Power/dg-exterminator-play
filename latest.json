@@ -1,10 +1,10 @@
 {
-    "version":  "0.87",
-    "updatedAt":  "2026-12-09 20:18:57",
-    "changelog":  "v0.87正式发布：全13张常规图支持+1v1/1v2/1v3多人局+大厅选图联动选玩法+开局等待期预览与清地洞弹窗+局中掉线AI/降配兜底+客机SmoothSync丝滑移动+扑脸后防AI复活抽搐",
+    "version":  "0.89",
+    "updatedAt":  "2026-12-09 21:21:55",
+    "changelog":  "v0.89: 单向门踹门严格遵循原版突破/可解锁侧规则（方案A，v0.88）+ 灭杀员3D警报标点文案改写（可疑动静/动物示警/监控警报/入侵警报/有人撬笼，取代原版灭杀员/好友在监狱，v0.89）",
     "scriptsPath":  "dist/scripts_latest.zip",
-    "scriptsSha256":  "47AE159DAF5C622E4B0DD49C50AC7E01663698577B059929D2349CEF52B815B8",
-    "scriptsSizeBytes":  166715,
+    "scriptsSha256":  "BD3C34DDB4D008D9EF72E32C234AAE70F79516DE907764CE4C8D17573E1C9B84",
+    "scriptsSizeBytes":  168847,
     "baseMode":  "chunks",
     "baseUrl":  "",
     "baseParts":  [
