@@ -1,39 +1,70 @@
-# dg-exterminator-play
+# DGExterminatorPlay — *Dumpster Gang* 1vN 非对称对抗 Mod
 
-#### 介绍
-{**以下是 Gitee 平台说明，您可以替换此简介**
-Gitee 是 OSCHINA 推出的基于 Git 的代码托管平台（同时支持 SVN）。专为开发者提供稳定、高效、安全的云端软件开发协作平台
-无论是个人、团队、或是企业，都能够用 Gitee 实现代码托管、项目管理、协作开发。企业项目请看 [https://gitee.com/enterprises](https://gitee.com/enterprises)}
+基于 **UE4SS v4.0.0（Lua 5.4）** 打造的 *Dumpster Gang* 联机非对称对抗模式：  
+**2~4 名玩家进入任意一张支持的地图，随机或指定 1 名玩家（房主或客机均可）扮演灭杀员（Exterminator），其余玩家继续扮演浣熊完成任务、解救队友并逃离！**
 
-#### 软件架构
-软件架构说明
+---
 
+## 一、快速安装 / 更新（给好友看这里）
 
-#### 安装教程
+1. 确保电脑已安装正版 Steam 游戏 ***Dumpster Gang***（AppID `2870790`）。
+2. 双击运行 **`一键安装更新灭杀员Mod.bat`**（自动识别 Steam 游戏目录）：
+   - **首次安装**：自动从本仓库 `master` 分支下载 UE4SS 底座与最新稳定版 Mod 脚本；
+   - **后续更新**：再次双击即可在几秒内增量校验并更新到最新正式版；
+   - **修复 / 卸载**：脚本内置 `repair` 修复与无痕 `uninstall` 卸载（自动保护独立插件 `DGLocalControls`）。
+3. 进入游戏即可联机游玩！**房主和所有客机请保持同一版本号**（开局会自动校验协议版本）。
 
-1.  xxxx
-2.  xxxx
-3.  xxxx
+> 当前线上稳定正式版：**`v1.00`**（参见 [RELEASE_NOTES_v1.00.md](RELEASE_NOTES_v1.00.md) 与 [maps_support.md](maps_support.md)）。
 
-#### 使用说明
+---
 
-1.  xxxx
-2.  xxxx
-3.  xxxx
+## 二、核心玩法与操作按键
 
-#### 参与贡献
+### 房主开局选模式
+- 在大厅或任务结算选图时，房主可按 **`1`（随机抽灭杀员）/ `2`（指定玩家）/ `3`（原版合作）** 选择玩法，支持跨局记忆偏好。
+- 灭杀员玩家在货车抵达前的等待期可观看**地图电影巡礼预览视角**（按 `空格` 切换机位），货车驶入下车后自动无缝接管。
 
-1.  Fork 本仓库
-2.  新建 Feat_xxx 分支
-3.  提交代码
-4.  新建 Pull Request
+### 灭杀员常用按键（房主 / 客机通用）
+| 按键 | 功能 |
+| --- | --- |
+| `左键` / `I` | 攻击 / 抓起倒地浣熊 / 靠近铁笼自动或手动入笼 |
+| `H` | 二连踢（踹开常规门 / 踢飞障碍物与爬墙浣熊） |
+| `Q` | 拾取地上物理道具 |
+| `Y` | 瞄准 / 自由方向投掷手里道具 |
+| `T` | 开关手电筒（主客视觉与光束跨端同步） |
+| `G` | 暴怒挣脱（被多只浣熊扑脸时强力甩飞并解除眩晕） |
+| `X` + `1~8` | 播放灭杀员 8 种嘲讽与互动动作 |
+| `F1` | 显示 / 隐藏灭杀员键位速查卡 |
+| `P` | （房主调试）手动切换 / 释放灭杀员接管 |
 
+---
 
-#### 特技
+## 三、核心特性亮点
 
-1.  使用 Readme\_XXX.md 来支持不同的语言，例如 Readme\_en.md, Readme\_zh.md
-2.  Gitee 官方博客 [blog.gitee.com](https://blog.gitee.com)
-3.  你可以 [https://gitee.com/explore](https://gitee.com/explore) 这个地址来了解 Gitee 上的优秀开源项目
-4.  [GVP](https://gitee.com/gvp) 全称是 Gitee 最有价值开源项目，是综合评定出的优秀开源项目
-5.  Gitee 官方提供的使用手册 [https://gitee.com/help](https://gitee.com/help)
-6.  Gitee 封面人物是一档用来展示 Gitee 会员风采的栏目 [https://gitee.com/gitee-stars/](https://gitee.com/gitee-stars/)
+- **全地图与多人缩放**：覆盖全部 13 张常规地图（详见 [maps_support.md](maps_support.md)），1v1 / 1v2 / 1v3 自动执行人数与合作大门缩放（`N → N-1`），并保留 1v1 笼中自救体验。
+- **灭杀员三级空间警报系统**：区分电子监控/撬笼（红）、动物/破坏声源（橙）、近距躲藏沙沙声（白），联动耳机失聪效果，并严格单播隔离不泄露敌方浣熊信息。
+- **主客丝滑体验**：Host-First 胶囊体握手防陷地、第三人称防穿墙相机、局中掉线自动交还原生 AI / 动态降配、无缝换图与连续多局零崩溃。
+- **独立插件安全隔离**：与 `DGLocalControls`（`B/N/M` 键）完全解耦，互不干扰。
+
+---
+
+## 四、仓库分支与目录规范
+
+| 分支 | 用途 |
+| --- | --- |
+| `master` | **线上稳定正式版**（含正式版源码、`dist/` 发布包与好友更新清单 `latest.json`） |
+| `dev` | **持续研发主干**（新特性、手感打磨、Boss 图原型与自动化验证，重要里程碑以 `v<版本>-beta` Tag 标记） |
+| `release/v1.00` | 正式里程碑归档分支（对应 Release / Tag `v1.00`） |
+| `qa-reports` | 专职重压测节点（120ms / 1v3 / 全图巡检）自动回传的验收报告分支 |
+
+### 目录结构
+- `Scripts/`：Mod 核心 Lua 脚本（`main.lua`、`config.lua`、`puppet.lua`、`client.lua`、`skills.lua`、`alerts.lua`、`coopscale.lua`、`previewcam.lua` 等）
+- `dist/` & `latest.json`：好友一键安装/自动更新器的线上分发产物（**请勿手动修改**）
+- `tests/`：同机双开/多开自动化回归套件、60Hz 丝滑度测试与双机 QA 工具链
+- `HANDOFF.md` & `maps_support.md`：架构交接文档与全地图支持矩阵
+
+---
+
+## 五、开源协议与声明
+
+本项目基于 [LICENSE](LICENSE) 开源，仅供 *Dumpster Gang* 好友联机娱乐与学习交流使用，请支持正版游戏。
