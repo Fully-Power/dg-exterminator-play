@@ -12,6 +12,7 @@ local compatcheck = require("compatcheck")
 local telemetry = require("telemetry")
 local huntfeel = require("huntfeel")
 local tactical = require("tactical")
+local balance = require("balance")
 
 local START_DELAY_MS = 2500
 
@@ -218,6 +219,8 @@ local function registerConsoleCommands()
                 ExecuteInGameThread(function() pcall(huntfeel.logStatus) end)
             elseif cmd == "tactical" then
                 ExecuteInGameThread(function() pcall(tactical.logStatus) end)
+            elseif cmd == "balance" then
+                ExecuteInGameThread(function() pcall(balance.logStatus) end)
             elseif cmd == "compat" then
                 ExecuteInGameThread(function()
                     local ok, err = pcall(function()
@@ -275,7 +278,7 @@ local function registerConsoleCommands()
             elseif cmd == "dualstatus" then
                 ExecuteInGameThread(function() pcall(dualtest.cmdStatus) end)
             elseif cmd == "help" then
-                util.log("战术技能命令 dgex trap（布设捕鼠夹） | dgex tactical（查看布夹状态）")
+                util.log("战术技能命令 dgex trap（布设捕鼠夹） | dgex tactical（查看布夹状态） | dgex balance（查看多人局平衡档位）")
                 ExecuteInGameThread(function() pcall(handleAction, "helpHint") end)
             elseif cmd == "nextcam" then
                 ExecuteInGameThread(function() pcall(handleAction, "previewNextCam") end)
@@ -309,7 +312,7 @@ local function registerConsoleCommands()
             elseif cmd == "reload" then
                 util.log("请在游戏内直接按 Ctrl+R 重载全部 Mod（避免在脚本回调内自重载触发 UE4SS 崩溃）")
             else
-                util.log("用法: dgex list | next | toggle | random | exterm | stop | dump | gates | boss | stats | huntfeel | tactical | compat | mode | attack | kick | pickup | throw | light | rage | trap | emote [1-8] | help | nextcam | cam <tour|cage|burrow|van|pause> | waitstatus | setmode <random|normal|pick|clear> [名] | host [地图] | join [IP] | dualstatus")
+                util.log("用法: dgex list | next | toggle | random | exterm | stop | dump | gates | boss | stats | huntfeel | tactical | balance | compat | mode | attack | kick | pickup | throw | light | rage | trap | emote [1-8] | help | nextcam | cam <tour|cage|burrow|van|pause> | waitstatus | setmode <random|normal|pick|clear> [名] | host [地图] | join [IP] | dualstatus")
             end
             return true
         end)
@@ -424,4 +427,4 @@ util.log("==== DGExterminatorPlay v%s (proto=%d) 已加载 ====", config.version
 for _, b in ipairs(BINDINGS) do
     util.log("  %s", b.label)
 end
-util.log("  控制台命令: dgex list | next | toggle | random | exterm | stop | dump | gates | boss | stats | huntfeel | tactical | compat | mode | attack | kick | pickup | throw | light | rage | trap | emote [1-8] | nextcam | cam <tour|cage|burrow|van|pause> | waitstatus | host | join | dualstatus")
+util.log("  控制台命令: dgex list | next | toggle | random | exterm | stop | dump | gates | boss | stats | huntfeel | tactical | balance | compat | mode | attack | kick | pickup | throw | light | rage | trap | emote [1-8] | nextcam | cam <tour|cage|burrow|van|pause> | waitstatus | host | join | dualstatus")

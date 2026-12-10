@@ -3,6 +3,7 @@
 local config = require("config")
 local util = require("util")
 local hud = require("hud")
+local balance = require("balance")
 
 local M = {}
 local current, lastSummary, lastCsvPath
@@ -232,8 +233,8 @@ function M.finishMatch(winner, reason, deferHud)
         WINNER_LABELS[winner] or tostring(winner), match.map, match.totalPlayers - 1, matchSec, firstGrab,
         match.grabs, match.jails, match.rescues, match.selfRescues, match.rageBreaks, match.faceLatches)
 
-    util.log("[Telemetry][Match] timestamp=%q version=%s %s winner=%s end_reason=%s",
-        timestamp, version, formatMetrics(match, matchSec), winner, reason)
+    util.log("[Telemetry][Match] timestamp=%q version=%s %s winner=%s end_reason=%s balance_tier=%s",
+        timestamp, version, formatMetrics(match, matchSec), winner, reason, balance.getProfile().tierTag)
     if (config.telemetry or {}).writeCsv ~= false then
         writeCsv({
             timestamp, version, match.map, match.mode, match.totalPlayers, match.totalPlayers - 1,

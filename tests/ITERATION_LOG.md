@@ -788,3 +788,35 @@
     - `9Z_SteamDirUntouched` **PASS**（本机 Steam 目录前后快照精确一致）
   - **视觉审阅**：肉眼审阅 `shot_v132_host_doubledoor.png`、`shot_v132_client_doubledoor.png`、`shot_v132_host_office02.png` 与黄金烟雾 `shot_01_takeover_camcap.png`（`sinkCm=-2.1cm / ArmLen=400.0`），`BP_OneWayDoor_DoubleDoor_C` 已完全敞开，双靴稳踩地面、手电光束正常，零穿模/陷地/悬空。
 - **推送分支与 Tag**：研发主干 `dev` / 自动 Tag `v1.3.2-beta`（`master` 保持 `v1.00` 正式版未动，本机 Steam 目录零修改）。
+
+
+---
+
+## v1.3.3（T09：1v2 / 1v3 多人派对局动态平衡曲线 — 2026-12-10）
+- **主题**：落地阶段四 `T09`，在保持 `protocolVersion=110` 向下兼容与 **1v1 全数值严格 `1.00×` 不变** 的前提下，新增第 27 脚本 `Scripts/balance.lua` 与 `config.multiBalance` 全开关平衡曲线配置，按活跃世界 `GameState.PlayerArray` 中的敌方浣熊总人数（`1/2/3`）与实时自由浣熊数（`free`）动态调整追击/扛人移速、抓捕/踢击/暴怒挣脱/捕鼠夹冷却、捕鼠夹活跃上限及反守门/突围宽限，并引入“减员尾盘收敛”防止 1v3 满额加成在仅剩 1 名自由浣熊时过度碾压。经 Codex CLI 编码、Antigravity 逐行审计、单次 4 实例（`1v3` → `1v3->1v1` 尾盘收敛与救人还原 → 客机 `1v3` 对等 → 实时掉线重平衡 `1v2`）+ `-NoGameSync` 黄金烟雾 9/9 全绿验收封存至 `dev`（Tag `v1.3.3-beta`）。
+- **核心设计（主客 100% 确定性对称，零协议破坏）**：
+  1. `Scripts/balance.lua`（新建，199 行）：基于 `travelguard.getActiveWorldGameState()`（`PlayerArray`，排除灭杀员 `PlayerState` 与 `bIsInactive`）每 `0.25s` 采样敌方总人数 `total` 与未入笼未逃脱人数 `free`；1v1 或 `multiBalance.enabled=false` 恒返 `1.00× / +0`。
+  2. **分人数平衡档位（全开关独立可控）**：
+     - `1v2`：`chaseMult=1.05`、`carryMult=1.06`、`attackCdMult=0.94`、`kickCdMult=0.92`、`rageCdMult=0.85`、`trapCdMult=0.88`（`15.84s`）、`maxActiveTrapsDelta=+0`、`antiCampTimeMult=1.15`、`breakoutFillMult=1.08`；
+     - `1v3`：`chaseMult=1.10`、`carryMult=1.12`、`attackCdMult=0.88`、`kickCdMult=0.85`、`rageCdMult=0.75`（`9.0s`）、`trapCdMult=0.78`（`14.04s`）、`maxActiveTrapsDelta=+1`（上限 `4` 枚）、`antiCampTimeMult=1.30`、`breakoutFillMult=1.20`。
+  3. **减员尾盘收敛（`endgamePressureRelief`）**：当初始为 `1v2`/`1v3` 且当前仅剩 `<=1` 名自由浣熊且未处于扛人状态时，按 `endgameBlendToSolo=0.75` 将移速、冷却与反守门倍率平滑收敛 75% 回归 `1v1`（如 `1v3->1v1` `chase=1.02x`）；队友被救出后立即实时还原至 `1v3` 曲线。
+  4. **主客同步与控制台诊断**：移速继续由房主权威通过 `exterm:SetMaxWalkSpeed_Int()` 复制 `CurrentWalkSpeed` 给客机；技能冷却、捕鼠夹上限/冷却与反守门阈值由主客双方调用同一 `balance.lua` 公式；新增 `dgex balance` 实时打印当前档位与全倍率，`telemetry.lua` 保持 19 列 CSV 不变仅在 `[Telemetry][Match]` 日志附加 `balance_tier`。
+- **改动文件**：
+  - `Scripts/balance.lua`（新建，199 行，第 27 脚本）
+  - `Scripts/config.lua`：`version="1.3.2" -> "1.3.3"`（`protocolVersion=110`），新增 `config.multiBalance`（6 项独立开关 + `endgameBlendToSolo` + 3 档 `tiers`）。
+  - `Scripts/puppet.lua` / `Scripts/client.lua` / `Scripts/anticamp.lua` / `Scripts/tactical.lua` / `Scripts/telemetry.lua` / `Scripts/main.lua`。
+  - `tests/verify_v133_balance.ps1`（新建）与 `tests/DualAutoQA/Scripts/main.lua`（新增 `V133_STATE`、`V133_DROP_CARRY`）。
+- **实机验证证据（9/9 ALL PASS，`LuaErr=0/0/0/0`、`DMP=0`，Steam 目录零触碰）**：
+  - **静态校验**：`autopilot_exec.ps1 -Op guard -Action verify-only` **27/27 脚本 `[OK]`**（UTF-8 无 BOM、0 违禁 API、`proto=110`）。
+  - **T09 4 实例 + 黄金烟雾报告**（`tests\evidence\v1.3.3\v133_balance_20261210_152405\REPORT.md`）：**9/9 100% ALL PASS**：
+    - `0_StaticAndMirrorSync` **PASS**（27 脚本校验并同步 4 镜像）
+    - `1A_1v3_Host_Speed_Carry_Balance` **PASS**（`en=3 free=3 numP=3 fourP=false chase1v3=711.6(1v1=562.5) carry1v3=572.4 balLog=2 dyn1v3=1/1`）
+    - `1B_1v3_Trap_Scaled14s_Cap4` **PASS**（`14.04s` 冷却在 `14.8s` 实测连续放满 `active=4/4` 且 `cdRej=1 recycle=0`）
+    - `1C_1v3_Endgame_Relief_And_Rescue` **PASS**（抓捕 2 只浣熊后 `free=1` 触发 `tier=1v3->1v1` 与 `chase@1v3->1v1` `711.6 -> 663.0`；救出后 `free=3` 立即还原 `711.6`）
+    - `2_Client_1v3_Parity_And_RemoteTrap` **PASS**（`RETRY_MISSION` 切客机 `client3` 接管 `1v3`，`cws=711.6 == dMax=711.6`，客机 `dgex balance` 一致 `tier=1v3`，远程布夹 `active=1/4`）
+    - `3_Live_1v3_To_1v2_Balance_Parity` **PASS**（强杀 `client2` 后主客双端自动切为 `tier=1v2 enemies=2 free=2 chase=1.05x`，`hCws=679.2 cCws=679.2 dMax=679.2`）
+    - `4_ProbeHealth_Version_Shots` **PASS**（`LuaErr=0/0/0/0 DMP=0 verOk=True/True shots=True/True`）
+    - `5_1_GoldenSmoke_1v1Baseline` **PASS**（`-NoGameSync` `Map_Farm_01` 1v1 基线 14/14 核心 + 双端 `CompatCheck`，`v133_balance_g1_core14_20261210_152629`）
+    - `9Z_SteamDirUntouched` **PASS**（本机 Steam 目录前后快照逐字节一致）
+  - **视觉审阅**：肉眼审阅 `shot_v133_host_1v3.png`（4 人局房主灭杀员稳踩农场地表、手电与 `!` 粒子正常）、`shot_v133_client_1v3.png`（`client3` 灭杀员脚旁新布捕鼠夹清晰可见、双靴贴地）及黄金烟雾 `shot_01_takeover_camcap.png`（双端角色无穿模/陷地/悬空）。
+- **推送分支与 Tag**：研发主干 `dev` / 自动 Tag `v1.3.3-beta`（`master` 保持 `v1.00` 正式版未动，本机 Steam 目录零修改）。

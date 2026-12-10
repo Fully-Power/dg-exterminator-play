@@ -5,7 +5,7 @@ local config = {
     -- 第一部分：房主 / 玩家常用玩法配置（可按开黑习惯自由调整）
     -- ======================================================================
 
-    version = "1.3.2",
+    version = "1.3.3",
 
     protocolVersion = 110, -- 联机握手使用的 FRotator.Roll 协议号（1..359）。
 
@@ -71,6 +71,52 @@ local config = {
         carryMax = 520.0,            -- 扛人最高移速
         lastRaccoonCarryMult = 1.35, -- 场上已无其他自由浣熊时扛人冲笼提速倍率
         bossPhase2Mult = 1.25,       -- Boss 二阶段（BossPhase2Active）追击提速
+    },
+
+    -- 多人局平衡曲线（T09）。1v1 或总开关关闭时沿用原倍率。
+    multiBalance = {
+        enabled = true,
+        scaleDynamicSpeed = true,      -- 调整追击与扛人移速
+        scaleCooldowns = true,         -- 调整抓捕、踢击、暴怒和布夹冷却
+        scaleTrapCap = true,           -- 1v3 允许多布设 1 枚捕鼠夹
+        scaleAntiCamp = true,          -- 调整反守门阈值和突围读条速率
+        endgamePressureRelief = true,  -- 至多 1 名自由浣熊且未扛人时，向 1v1 收敛
+        endgameBlendToSolo = 0.75,     -- 收敛 75%，保留 25% 的倍率差
+        tiers = {
+            [1] = {
+                chaseMult = 1.00,
+                carryMult = 1.00,
+                attackCdMult = 1.00,
+                kickCdMult = 1.00,
+                rageCdMult = 1.00,
+                trapCdMult = 1.00,
+                maxActiveTrapsDelta = 0,
+                antiCampTimeMult = 1.00,
+                breakoutFillMult = 1.00,
+            },
+            [2] = {
+                chaseMult = 1.05,
+                carryMult = 1.06,
+                attackCdMult = 0.94,
+                kickCdMult = 0.92,
+                rageCdMult = 0.85,
+                trapCdMult = 0.88,
+                maxActiveTrapsDelta = 0,
+                antiCampTimeMult = 1.15,
+                breakoutFillMult = 1.08,
+            },
+            [3] = {
+                chaseMult = 1.10,
+                carryMult = 1.12,
+                attackCdMult = 0.88,
+                kickCdMult = 0.85,
+                rageCdMult = 0.75,
+                trapCdMult = 0.78,
+                maxActiveTrapsDelta = 1,
+                antiCampTimeMult = 1.30,
+                breakoutFillMult = 1.20,
+            },
+        },
     },
 
     -- 技能参数（1v3 竞技平衡预设）

@@ -3978,6 +3978,81 @@ local function handleCommand(cmd)
             pcall(function() trkNil = tostring(not isValid(cam.TrackedRaccoon)) end)
         end
         writeResult(string.format("V132_TEST_SECURITY_CAM ok=%s mode=%s prog=%s trk=%s trkNil=%s cam=%s err=%s", tostring(ok), mode, prog, trk, trkNil, safeName(cam), tostring(err)))
+
+    elseif cmd == "V133_STATE" then
+        local exterm, racs = getExtermAndRaccoons()
+        local driver = select(1, getEnemyAndDriverRaccoon(exterm, racs))
+        local driverName = safeName(driver)
+        local driverPSFull = nil
+        if isValid(driver) then
+            pcall(function()
+                if isValid(driver.PlayerState) then driverPSFull = safeName(driver.PlayerState) end
+            end)
+        end
+        local wgs = nil
+        pcall(function() local w = pc:GetWorld(); if isValid(w) then wgs = w.GameState end end)
+        if not isValid(wgs) then wgs = gs end
+        local enemyTotal, freeCnt, capCnt, escCnt = 0, 0, 0, 0
+        if isValid(wgs) and wgs.PlayerArray and type(wgs.PlayerArray.ForEach) == "function" then
+            wgs.PlayerArray:ForEach(function(_, elem)
+                local ps = nil
+                pcall(function() ps = elem:get() end)
+                if isValid(ps) then
+                    local inactive = false
+                    pcall(function() inactive = (ps.bIsInactive == true) end)
+                    if not inactive and (not driverPSFull or safeName(ps) ~= driverPSFull) then
+                        enemyTotal = enemyTotal + 1
+                        local cap, esc = false, false
+                        pcall(function() cap = (ps["HasBeenCaptured?"] == true) end)
+                        pcall(function() esc = (ps["Escaped?"] == true) end)
+                        if cap then capCnt = capCnt + 1 end
+                        if esc then escCnt = escCnt + 1 end
+                        if not cap and not esc then freeCnt = freeCnt + 1 end
+                    end
+                end
+            end)
+        end
+        local cws, dMax, rawChase, rawCarry, numP, fourP, trapActive = -1, -1, -1, -1, -1, "?", 0
+        if isValid(exterm) then
+            pcall(function() cws = tonumber(exterm.CurrentWalkSpeed) or -1 end)
+            pcall(function() rawChase = tonumber(exterm.ChaseSpeed_) or -1 end)
+            pcall(function() rawCarry = tonumber(exterm.CarryToCageSpeed) or -1 end)
+        end
+        if isValid(driver) then
+            pcall(function() dMax = tonumber(driver.CharacterMovement.MaxWalkSpeed) or -1 end)
+        end
+        if isValid(wgs) then
+            pcall(function() numP = tonumber(wgs.NumOfPlayers) or -1 end)
+            pcall(function() fourP = tostring(wgs.FourPlayerOverridesActive == true) end)
+        end
+        pcall(function()
+            for _, t in pairs(FindAllOf("BP_Mousetrap_C") or {}) do
+                if isValid(t) and not string.find(safeName(t), "Default__", 1, true) then
+                    local deact, hid = false, false
+                    pcall(function() deact = (t.Deactivated == true) end)
+                    pcall(function() hid = (t.bHidden == true) end)
+                    if not deact and not hid then trapActive = trapActive + 1 end
+                end
+            end
+        end)
+        writeResult(string.format(
+            "V133_STATE enemies=%d free=%d cap=%d esc=%d cws=%.1f dMax=%.1f rawChase=%.1f rawCarry=%.1f numP=%d fourP=%s trapAct=%d driver=%s",
+            enemyTotal, freeCnt, capCnt, escCnt, cws, dMax, rawChase, rawCarry, numP, fourP, trapActive, driverName
+        ))
+
+    elseif cmd == "V133_DROP_CARRY" then
+        local exterm, racs = getExtermAndRaccoons()
+        local ok, err = false, "no_exterm"
+        if isValid(exterm) then
+            ok, err = pcall(function()
+                local cr = exterm.CarriedRaccoon
+                if isValid(cr) then
+                    pcall(function() cr:HandleRaccoonCarried(false, exterm, false) end)
+                end
+                exterm:ClearCarriedRaccoon_Int()
+            end)
+        end
+        writeResult(string.format("V133_DROP_CARRY ok=%s err=%s", tostring(ok), tostring(err)))
     end
 end
 

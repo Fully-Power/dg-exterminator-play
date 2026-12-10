@@ -11,6 +11,7 @@ local inputblock = require("inputblock")
 local coopscale = require("coopscale")
 local alerts = require("alerts")
 local tactical = require("tactical")
+local balance = require("balance")
 local skills = require("skills")
 local hints = require("hints")
 local previewcam = require("previewcam")
@@ -1194,6 +1195,7 @@ local function enterClientMode(myPC, myPawn, exterm, isBossRelay)
     C.myPawnName = myName
     C.exterm = exterm
     C.extermName = exName
+    balance.setContext(myPawn, exterm)
     C.exitGraceTicks = 0
     C.immobilized = false
     C.immobilizedReason = nil
@@ -1441,6 +1443,7 @@ local function enterClientMode(myPC, myPawn, exterm, isBossRelay)
 end
 
 exitClientMode = function(skipWrites, isBossRelay)
+    if not isBossRelay then balance.reset() end
     C.pendingWarpFlush = nil
     if skipWrites then inputblock.reset() else inputblock.restore() end
     if not skipWrites and isValidObj(C.myPawn) then
@@ -1756,7 +1759,7 @@ local function triggerPlaceTrap(now)
         util.notify("正在等待房主确认布设捕鼠夹")
         return false
     end
-    local cd = math.max(0.5, config.tactical.cooldownSec or 18.0)
+    local cd = math.max(0.5, balance.getTrapCooldownSec(config.tactical.cooldownSec or 18.0))
     local last = C.skillLastClocks.placeTrap or -100.0
     local rem = cd - (now - last)
     if last >= 0.0 and rem > 0.0 then
@@ -1820,7 +1823,7 @@ function M.triggerSkill(skillName)
         local maxCombo = sk.kickComboMax or 2
         local comboGapSec = ticksToSec(sk.kickComboGapTicks or 22)
         local comboWinSec = ticksToSec(sk.kickComboWindowTicks or 125)
-        local kickCdSec = ticksToSec(sk.kickCooldownTicks or 110)
+        local kickCdSec = ticksToSec(balance.scaleCooldownTicks("kick", sk.kickCooldownTicks or 110))
         if now < (C.kickCooldownUntilClock or 0.0) then
             local remSec = (C.kickCooldownUntilClock or 0.0) - now
             if remSec >= 0.4 then
@@ -1865,7 +1868,7 @@ function M.triggerSkill(skillName)
     local perSkillSec = nil
     local label = nil
     if skillName == "attack" then
-        perSkillSec = ticksToSec(sk.attackCooldownTicks or 85)
+        perSkillSec = ticksToSec(balance.scaleCooldownTicks("attack", sk.attackCooldownTicks or 85))
         label = "抓捕/攻击"
     elseif skillName == "pickUp" then
         perSkillSec = ticksToSec(sk.pickUpCooldownTicks or 40)
@@ -1874,7 +1877,7 @@ function M.triggerSkill(skillName)
         perSkillSec = ticksToSec(sk.throwCooldownTicks or 60)
         label = "投掷"
     elseif skillName == "rage" then
-        perSkillSec = ticksToSec(sk.rageCooldownTicks or 750)
+        perSkillSec = ticksToSec(balance.scaleCooldownTicks("rage", sk.rageCooldownTicks or 750))
         label = "暴怒/挣脱"
     end
 
@@ -2489,7 +2492,7 @@ end
 
 function M.onMapLoading()
     exitClientPreMatchWait(false, true)
-    exitClientMode(true)
+    exitClientMode(true) -- 同时清空多人局上下文
     anticamp.reset()
     coopscale.reset()
     alerts.reset()
@@ -2509,6 +2512,7 @@ function M.onSeamlessTravelStart()
     if C.active then
         exitClientMode(false)
     else
+        balance.reset()
         restoreObservedExterms()
         inputblock.reset()
     end
@@ -2579,17 +2583,19 @@ function M.tick()
             tickObservedExterms()
         end
         if C.tickCount % 10 == 0 then
-            local obsEx = nil
+            local obsEx, obsDriver
             for _, entry in pairs(C.smoothedExterms) do
                 if isValidObj(entry.exterm) then
-                    obsEx = entry.exterm
+                    obsEx, obsDriver = entry.exterm, entry.driverPawn
                     break
                 end
             end
             if obsEx then
+                balance.setContext(obsDriver, obsEx)
                 anticamp.update({ exterm = obsEx, isLocalExterm = false, suspend = bossfight.isBossDefeated(obsEx) },
                     10 * (config.syncIntervalMs or 16) / 1000.0)
             else
+                balance.reset()
                 anticamp.idle()
             end
         end
@@ -2637,6 +2643,8 @@ function M.tick()
     else
         C.exitGraceTicks = 0
     end
+
+    if C.tickCount % 10 == 0 then balance.setContext(C.myPawn, C.exterm) end
 
     if bossfight.shouldFreezeOnDefeat(C.exterm) then
         C.predict = nil
@@ -2911,7 +2919,7 @@ function M.tick()
 
             if C.immobilized then
                 local sk = config.skills or {}
-                local rageCd = ticksToSec(sk.rageCooldownTicks or 750)
+                local rageCd = ticksToSec(balance.scaleCooldownTicks("rage", sk.rageCooldownTicks or 750))
                 local lastRage = (C.skillLastClocks and C.skillLastClocks.rage) or -100.0
                 if (os.clock() - lastRage) >= rageCd then
                     hints.onFaceAttackedOrStunned(true)

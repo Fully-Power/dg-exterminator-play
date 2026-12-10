@@ -4,6 +4,7 @@ local config = require("config")
 local util = require("util")
 local alerts = require("alerts")
 local anticamp = require("anticamp")
+local balance = require("balance")
 
 local M = {}
 
@@ -64,7 +65,7 @@ local function pruneTraps()
 end
 
 local function maxActiveTraps()
-    return math.max(1, math.floor((config.tactical or {}).maxActiveTraps or 3))
+    return balance.getMaxActiveTraps((config.tactical or {}).maxActiveTraps or 3)
 end
 
 local function retireTrap(actor)
@@ -128,10 +129,13 @@ function M.onDetach()
     placedTraps = {}
 end
 
-local function cooldownAt(now)
+local function effectiveCooldownSec()
+    return balance.getTrapCooldownSec((config.tactical or {}).cooldownSec or 18.0)
+end
+
+local function cooldownAt(now, cdSec)
     if lastPlaceClock < 0.0 then return 0.0 end
-    local cdSec = (config.tactical or {}).cooldownSec or 18.0
-    return math.max(0.0, math.max(0.5, cdSec) - (now - lastPlaceClock))
+    return math.max(0.0, math.max(0.5, cdSec or effectiveCooldownSec()) - (now - lastPlaceClock))
 end
 
 function M.getCooldownRemaining()
@@ -341,10 +345,10 @@ function M.placeMousetrap(ctx)
 
     local c = config.tactical
     local now = os.clock()
-    local cdSec = c.cooldownSec or 18.0
+    local cdSec = effectiveCooldownSec()
     local jitterSlack = ctx.driverIsLocal and 0.0 or 0.20
     if lastPlaceClock >= 0.0 and now - lastPlaceClock < math.max(0.5, cdSec - jitterSlack) then
-        return reject(ctx, "cooldown", string.format("捕鼠夹冷却中（剩余 %.1f 秒）", cooldownAt(now)))
+        return reject(ctx, "cooldown", string.format("捕鼠夹冷却中（剩余 %.1f 秒）", cooldownAt(now, cdSec)))
     end
 
     local ok, reason, msg, loc, yaw = M.checkPlacementZone(ctx.exterm, ctx.aimYaw, ctx.currentYaw)

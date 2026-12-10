@@ -22,6 +22,7 @@ local dcfallback = require("dcfallback")
 local telemetry = require("telemetry")
 local huntfeel = require("huntfeel")
 local tactical = require("tactical")
+local balance = require("balance")
 local isValidObj = body.isValidObj
 local ticksToSec = body.ticksToSec
 local fullNameOf = body.fullNameOf
@@ -1722,6 +1723,10 @@ local function computeDynamicSpeed(exterm, driverName, campPenalized)
         return sp, "fixed", false
     end
 
+    local carried = skills.getCarriedRaccoon(exterm, driverName)
+    local isCarrying = isValidObj(carried)
+    local chaseScale, carryScale, tierTag = balance.getSpeedMultipliers(isCarrying)
+
     local rawChase = nil
     pcall(function()
         if type(exterm.ChaseSpeed_) == "number" and exterm.ChaseSpeed_ > 100.0 then
@@ -1736,6 +1741,10 @@ local function computeDynamicSpeed(exterm, driverName, campPenalized)
     local base = rawChase and (rawChase * chaseMult) or fallback
     if base < minSpd then base = minSpd end
     if base > maxSpd then base = maxSpd end
+    if not isCarrying and chaseScale ~= 1.0 then
+        local chaseMax = math.min(maxSpd * 1.15, maxSpd * math.max(1.0, chaseScale))
+        base = math.max(minSpd, math.min(chaseMax, base * chaseScale))
+    end
 
     local modeTag = "chase"
     local bossP2 = false
@@ -1745,8 +1754,6 @@ local function computeDynamicSpeed(exterm, driverName, campPenalized)
         modeTag = "bossP2"
     end
 
-    local carried = skills.getCarriedRaccoon(exterm, driverName)
-    local isCarrying = isValidObj(carried)
     if isCarrying then
         local rawCarry = nil
         pcall(function()
@@ -1760,10 +1767,15 @@ local function computeDynamicSpeed(exterm, driverName, campPenalized)
         local cMax = ds.carryMax or 520.0
         if cSpd < cMin then cSpd = cMin end
         if cSpd > cMax then cSpd = cMax end
+        if carryScale ~= 1.0 then
+            local carryMax = cMax * math.max(1.0, carryScale)
+            cSpd = math.max(cMin, math.min(carryMax, cSpd * carryScale))
+        end
 
         local freeOthers = countFreeEnemyRaccoons(driverName, fullNameOf(carried))
         if freeOthers <= 0 then
-            cSpd = math.min(maxSpd, cSpd * (ds.lastRaccoonCarryMult or 1.35))
+            local carryLastMax = carryScale ~= 1.0 and maxSpd * 1.15 or maxSpd
+            cSpd = math.min(carryLastMax, cSpd * (ds.lastRaccoonCarryMult or 1.35))
             modeTag = "carryLast"
         else
             modeTag = "carry"
@@ -1775,6 +1787,7 @@ local function computeDynamicSpeed(exterm, driverName, campPenalized)
         base = base * ((config.antiCamp and config.antiCamp.penaltySpeedMult) or 0.7)
         modeTag = modeTag .. "+camp"
     end
+    if tierTag ~= "1v1" then modeTag = modeTag .. "@" .. tierTag end
     return base, modeTag, isCarrying, carried
 end
 
@@ -2001,6 +2014,7 @@ function M.detach(skipWrites, disconnected)
         opts, disconnected = disconnected, false
     end
     local isBossRelay = opts and opts.isBossRelay == true
+    if not isBossRelay then balance.reset() end
     if not skipWrites and not isBossRelay then pcall(tactical.onDetach) end
     S.lastAIGuardLogClock = nil
     S.prevDriverLoc, S.prevDriverClock = nil, nil
@@ -2529,6 +2543,7 @@ local function takeoverPlayer(targetPlayer, targetExterm, opts)
         end
     end
 
+    balance.setContext(driverPawn, exterm)
     local controlSpeed, initModeTag = computeDynamicSpeed(exterm, driverName, false)
     if not (config.dynamicSpeed and config.dynamicSpeed.enabled ~= false) then
         if extermSavedSpeed and extermSavedSpeed > controlSpeed then
@@ -2761,6 +2776,7 @@ local function takeoverPlayer(targetPlayer, targetExterm, opts)
         end
     end
 
+    balance.logStatus()
     skills.installFlashlightHooks()
     skills.setFlashlightDesired(exterm, false)
     skills.probeOnce(exterm)
@@ -3653,6 +3669,8 @@ function M.tick()
         if not S.active then return end
     end
 
+    if S.tickCount % 10 == 0 then balance.setContext(S.driverPawn, S.exterm) end
+
     if S.isBossMap then
         if tickDefeatedBoss() then return end
         if S.tickCount % 10 == 0 then
@@ -3811,7 +3829,7 @@ function M.tick()
 
             if S.immobilized or S.enemyAttachVal == true then
                 local sk = config.skills or {}
-                local rageCd = ticksToSec(sk.rageCooldownTicks or 750)
+                local rageCd = ticksToSec(balance.scaleCooldownTicks("rage", sk.rageCooldownTicks or 750))
                 local lastRage = (S.skillLastClocks and S.skillLastClocks.rage) or -100.0
                 if (os.clock() - lastRage) >= rageCd then
                     hints.onFaceAttackedOrStunned(true)
@@ -4226,7 +4244,7 @@ function M.skillAttack()
         return
     end
     local sk = config.skills or {}
-    if not checkSkillReady("attack", sk.attackCooldownTicks or 85, "抓捕/攻击") then return end
+    if not checkSkillReady("attack", balance.scaleCooldownTicks("attack", sk.attackCooldownTicks or 85), "抓捕/攻击") then return end
     if S.jailHandoffTicks > 0 then return end
     if S.immobilized then
         util.notify("灭杀员当前处于受击/被扑/眩晕硬直，无法行动")
@@ -4259,7 +4277,7 @@ function M.skillKick()
     local jitterSlack = S.driverIsLocal and 0.0 or 0.18
     local comboGapSec = math.max(0.15, ticksToSec(sk.kickComboGapTicks or 22) - jitterSlack)
     local comboWinSec = ticksToSec(sk.kickComboWindowTicks or 125) + jitterSlack
-    local kickCdSec = math.max(0.30, ticksToSec(sk.kickCooldownTicks or 110) - jitterSlack)
+    local kickCdSec = math.max(0.30, ticksToSec(balance.scaleCooldownTicks("kick", sk.kickCooldownTicks or 110)) - jitterSlack)
     local nc = config.netComp or {}
     local useKickJitter = (nc.enabled ~= false) and (nc.kickGlobalJitterSlack ~= false)
     local now = os.clock()
@@ -4539,7 +4557,7 @@ end
 function M.skillRage()
     if isBossSkillBlocked() then return end
     local sk = config.skills or {}
-    if not checkSkillReady("rage", sk.rageCooldownTicks or 750, "暴怒/挣脱") then return end
+    if not checkSkillReady("rage", balance.scaleCooldownTicks("rage", sk.rageCooldownTicks or 750), "暴怒/挣脱") then return end
     skills.rage(S.exterm, S.extermController, S.driverName)
 end
 
@@ -4593,6 +4611,7 @@ end
 -- ---------------------------------------------------------------- 换图 / 无缝切换（Retry Mission）处理
 
 local function resetAllMapState()
+    balance.reset()
     bossfight.reset()
     S.isBossMap = nil
     S.bossRelayTarget, S.bossRelayReadyAt, S.bossRelayPlayer = nil, nil, nil

@@ -6,6 +6,7 @@
 -- 本模块在房主与客机上都运行：房主负责权威判定（禁抓/免抓/减速），客机负责本地提示、减速镜像与暴露显示。
 local util = require("util")
 local config = require("config")
+local balance = require("balance")
 
 local M = {}
 
@@ -153,13 +154,19 @@ local function setReveal(ex, on)
     end
 end
 
-local function onStageChanged(ctx, oldStage, newStage)
+local function scaledThresholds(ac)
+    local timeMult, fillMult = balance.getAntiCampMultipliers()
+    return (ac.warnSec or 5.0) * timeMult, (ac.penaltySec or 8.0) * timeMult,
+        (ac.revealSec or 12.0) * timeMult, fillMult
+end
+
+local function onStageChanged(ctx, oldStage, newStage, penaltySec)
     local ac = cfgAC()
     util.log("[AntiCamp] 守门阶段 %d -> %d (累计 %.1f 秒)", oldStage, newStage, A.campSec)
     if ctx.isLocalExterm then
         if newStage == 1 and oldStage == 0 then
             util.notify(string.format("你在撤离/任务点附近停留过久，再待约 %.0f 秒将受到守门惩罚",
-                math.max(1.0, (ac.penaltySec or 8.0) - A.campSec)))
+                math.max(1.0, penaltySec - A.campSec)))
         elseif newStage == 2 and oldStage < 2 then
             util.notify(string.format("守门惩罚：移速 -%.0f%%，暂时无法抓捕（请远离撤离/任务点）",
                 (1.0 - (ac.penaltySpeedMult or 0.7)) * 100.0))
@@ -202,7 +209,7 @@ local function collectFreeRaccoons()
     return out
 end
 
-local function tickBreakout(ctx, exLoc, dt)
+local function tickBreakout(ctx, exLoc, dt, fillMult)
     local ac, bo = cfgAC(), cfgBO()
     local radius = ac.radius or 1200.0
     local core = ac.coreRadius or 700.0
@@ -220,7 +227,7 @@ local function tickBreakout(ctx, exLoc, dt)
                 end
             end
             if #inside > 0 then
-                local rate = dt / (bo.fillSec or 25.0)
+                local rate = (dt * fillMult) / (bo.fillSec or 25.0)
                 if exD <= core then
                     rate = rate * (bo.slowMult or 0.4)
                 end
@@ -294,6 +301,7 @@ function M.update(ctx, fallbackDt)
         if d < nearest then nearest = d end
     end
     local inZone = nearest <= radius
+    local warnSec, penaltySec, revealSec, fillMult = scaledThresholds(ac)
 
     if ac.enabled ~= false then
         -- 扛着浣熊 / 正在放笼子时不计守门时间（属于正常玩法）
@@ -308,23 +316,23 @@ function M.update(ctx, fallbackDt)
         else
             A.campSec = math.max(0.0, A.campSec - dt * (ac.decayRate or 0.5))
         end
-        A.campSec = math.min(A.campSec, (ac.revealSec or 12.0) + 6.0)
+        A.campSec = math.min(A.campSec, revealSec + 6.0)
     else
         A.campSec = 0.0
     end
 
     local newStage = 0
-    if A.campSec >= (ac.revealSec or 12.0) then
+    if A.campSec >= revealSec then
         newStage = 3
-    elseif A.campSec >= (ac.penaltySec or 8.0) then
+    elseif A.campSec >= penaltySec then
         newStage = 2
-    elseif A.campSec >= (ac.warnSec or 5.0) then
+    elseif A.campSec >= warnSec then
         newStage = 1
     end
     if newStage ~= A.stage then
         local old = A.stage
         A.stage = newStage
-        onStageChanged(ctx, old, newStage)
+        onStageChanged(ctx, old, newStage, penaltySec)
     end
 
     -- 暴露：仅在浣熊视角的机器上点亮灭杀员描边，并定期提示方位距离
@@ -351,7 +359,7 @@ function M.update(ctx, fallbackDt)
     end
 
     if bo.enabled ~= false then
-        tickBreakout(ctx, exLoc, dt or 0.16)
+        tickBreakout(ctx, exLoc, dt or 0.16, fillMult)
     end
 
     return { stage = A.stage, penalty = (ac.enabled ~= false and A.stage >= 2) }
