@@ -1,18 +1,19 @@
-# Build and Release Folders
-bin-debug/
-bin-release/
-[Oo]bj/
-[Bb]in/
+# Secrets & local machine configs (NEVER commit)
+gitee_config.json
+tests/pc2_qa_node/pc2_local.json
+tests/pc2_qa_node/pc2_tested_state.json
+tests/pc2_qa_node/qa_checkout/
 
-# Other files and folders
-.settings/
+# Autopilot runtime state & staging
+tests/autopilot/AUTOPILOT.lock
+tests/autopilot/.git_staging/
 
-# Executables
-*.swf
-*.air
-*.ipa
-*.apk
+# Runtime logs, crash dumps, QA evidence & Codex run dumps
+*.log
+*.dmp
+tests/evidence/
+tests/codex_runs/
 
-# Project files, i.e. `.project`, `.actionScriptProperties` and `.flexProperties`
-# should NOT be excluded as they contain compiler settings and other important
-# information for Eclipse / Flash Builder.
+# Build zip archives outside dist/
+/*.zip
+!dist/**/*.zip
