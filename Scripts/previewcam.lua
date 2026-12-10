@@ -531,7 +531,11 @@ local function currentPhase()
 end
 
 local function formatArrivalRhythm(gs, phase)
-    if P.isHideout02 or bossfight.isHideout02Enabled(readProperty(gs, "MapName")) then
+    local mapName = readProperty(gs, "MapName")
+    if P.isBossMap or bossfight.isBossMapEnabled(mapName) then
+        if bossfight.isHideout1BEnabled(P.worldName) or bossfight.isHideout1BEnabled(mapName) then
+            return "Boss 战即将打响 · 正在接管控制"
+        end
         if readProperty(gs, "InBossFight") == true then return "Boss John 已惊动！正在交接控制" end
         if not P.vanMoving then return "潜入阶段 · 等待浣熊偷取金库大熊惊动 Boss John" end
     end
@@ -733,8 +737,9 @@ function M.start(pc, myPawn)
     P.preset = findPreset(world)
     P.gs = gameStateOf(world)
     local ok, worldName = pcall(function() return world:GetFullName() end)
-    P.isHideout02 = (ok and bossfight.isHideout02Enabled(worldName))
-        or bossfight.isHideout02Enabled(readProperty(P.gs, "MapName"))
+    P.worldName = ok and worldName or nil
+    P.isBossMap = bossfight.isBossMapEnabled(P.worldName)
+        or bossfight.isBossMapEnabled(readProperty(P.gs, "MapName"))
     refreshLandmarks(P.gs)
     P.shots = buildShots(world)
     for idx = 1, #P.shots do
@@ -923,7 +928,7 @@ function M.tick(dtSec)
             refreshShots()
             if #P.shots > 0 then showHud(true) end
         end
-        if P.isHideout02 then
+        if P.isBossMap then
             if not P.bossAwakened and readProperty(gs, "InBossFight") == true then
                 P.bossAwakened = true
                 showHud(true)

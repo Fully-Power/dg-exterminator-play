@@ -1076,15 +1076,16 @@ function M.pickUpItem(exterm, state, driverPawn)
     if fixHeldItem or (bossfight.isEnabled() and config.bossMaps.preventBossSelfDynamite ~= false) then
         extermWorld = pickupWorldName(exterm)
     end
-    if bossfight.isEnabled() and config.bossMaps.hideout02 ~= false
-        and config.bossMaps.preventBossSelfDynamite ~= false then
-        local gs
-        pcall(function()
-            local world = exterm:GetWorld()
-            if isValidObj(world) then gs = world.GameState end
-        end)
-        blockDynamite = bossfight.isHideout02Enabled(extermWorld)
-            or (not bossfight.isHideout1BMap(extermWorld) and bossfight.isBossFightActive(exterm, gs))
+    if bossfight.isEnabled() and config.bossMaps.preventBossSelfDynamite ~= false then
+        blockDynamite = bossfight.isBossMapEnabled(extermWorld)
+        if not blockDynamite and not bossfight.isHideout02Map(extermWorld) and not bossfight.isHideout1BMap(extermWorld) then
+            local gs
+            pcall(function()
+                local world = exterm:GetWorld()
+                if isValidObj(world) then gs = world.GameState end
+            end)
+            blockDynamite = bossfight.isBossFightActive(exterm, gs)
+        end
     end
 
     local function isDynamiteBlocked(item, exLoc, range)
@@ -1113,7 +1114,8 @@ function M.pickUpItem(exterm, state, driverPawn)
             if not ok or not nearby then return true end
         end
 
-        util.log("[BossFight] 已阻止 Boss John 拾取炸药 (%s)", util.shortName(fullNameOf(item) or "Dynamite"))
+        util.log("[BossFight] 已阻止 Boss %s 拾取炸药 (%s)",
+            bossfight.getBossLabel(exterm), util.shortName(fullNameOf(item) or "Dynamite"))
         dynamiteBlockedLogged = true
         return true
     end

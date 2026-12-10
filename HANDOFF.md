@@ -1,7 +1,7 @@
 # DGExterminatorPlay — 工程交接文档（Handoff）
 
-> 更新时间：2026-12-10 14:05  
-> 当前 Gitee `master` 正式发布版本：**`DGExterminatorPlay` v1.00**（Tag `v1.00` / Release `v1.00` / 本地 `GoldMaster` 冷备，未动）；当前工作区开发测试分支：**`v1.3.0-test`**（在 `v1.2.2-test` 之上完成 **`T07` 单 Boss 图 `Map_Hideout_02` 1vN 非对称模式原型**——新增第 26 脚本 `Scripts/bossfight.lua`，将 `Map_Hideout_02` 接入 1vN 玩法并按 1/2/3 名敌方浣熊动态缩放 Boss HP `60/90/120`、禁止 Boss 自拾炸药、支持二阶段狂暴移速与战败原地冻结等撤离胜利，`Map_Hideout_1B` 双 Boss 仍精确回退原版合作，同时新增 `filterArrivalPCsByWorld` 修复 `RETRY_MISSION` 同图重开 `PlayerArray` 玩家数识别耗时 7s 隐患；共 26 个 Lua 脚本，`protocolVersion=110` 向下兼容，已通过 `verify_v130_boss_hideout02.ps1` 10/10 全绿、1× `-NoGameSync` 黄金烟雾 14/14 PASS 及 4 张实机截屏审阅，Steam 目录零触碰，已写入推荐人类试玩清单）
+> 更新时间：2026-12-10 14:40  
+> 当前 Gitee `master` 正式发布版本：**`DGExterminatorPlay` v1.00**（Tag `v1.00` / Release `v1.00` / 本地 `GoldMaster` 冷备，未动）；当前研发主干分支：**`dev`（Tag `v1.3.1-beta`）**（在 `v1.3.0` 之上完成 **`T07b` 双 Boss 图 `Map_Hideout_1B` John→Joe 顺序接力 1vN 原型**——开启 `config.bossMaps.hideout1B` 并将 `Scripts/bossfight.lua` 扩充至 `334` 行，移除 `BP_VaultKeyDoor_C` 缩放以保留 `2` 把 Boss 钥匙开门闭环、压制 `WatchMainBossHP` 衣柜 `TriggerHPPercent -> 0`、实现 John (`50/75/100 HP`) 战败后 `0.65s` 无缝将主/客机控权接力切换至持钉耙 Joe (`45/70/90 HP`) 并至双败+救出 Jimothy 撤离胜利；共 26 个 Lua 脚本，`protocolVersion=110` 向下兼容，已通过 `verify_v131_boss_hideout1b.ps1` 9/9 全绿（含 3 轮 Boss 接力与 `-NoGameSync` 黄金烟雾 14/14 PASS）及 4 张实机截屏审阅，Steam 目录零触碰，已写入推荐人类试玩清单）
 
 ---
 

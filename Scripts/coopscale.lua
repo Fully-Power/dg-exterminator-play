@@ -45,7 +45,6 @@ local TARGET_CLASSES = {
     "BP_SecurityWingDoors_C",
     "BP_SecurityWingDoors_OneDoor_C",
     "BP_VaultDoor_C",
-    "BP_VaultKeyDoor_C",
     "BP_HideoutDoors_C",
     "BP_OneWayDoorInteract_C",
     "BP_OneWayDoorInteract_DoubleDoor_C",
@@ -98,6 +97,7 @@ local function classNameOf(obj)
 end
 
 local IGNORED_DYN_CLASSES = {
+    BP_VaultKeyDoor_C = true, -- RequiredCount / RequiredKeyholes 是 Boss 钥匙数量
     BP_PhysicsItem_C = true,
     BP_PhysicsItem_Roomba_C = true,
     BP_InteractionPrompt_C = true,
@@ -210,7 +210,8 @@ local function scanClassList(classes, totalPlayers, activeRaccoons)
             for _, obj in pairs(list) do
                 if isValidObj(obj) then
                     local objFull = fullNameOf(obj) or ""
-                    if objFull ~= "" and not objFull:find("Default__", 1, true) then
+                    if objFull ~= "" and not objFull:find("Default__", 1, true)
+                        and classNameOf(obj) ~= "BP_VaultKeyDoor_C" then
                         local props = getCandidateProps(clsName, obj, strict)
                         for _, pn in ipairs(props) do
                             local okV, val = pcall(function() return obj[pn] end)
@@ -259,7 +260,7 @@ local function scaleCoOpInteractables(totalPlayers, activeRaccoons)
                 if objFull ~= "" and not objFull:find("Default__", 1, true) then
                     local isCoop = false
                     pcall(function() isCoop = (obj.IsCoOpInteractible == true) end)
-                    if isCoop then
+                    if isCoop and classNameOf(obj) ~= "BP_VaultKeyDoor_C" then
                         local shortObj = util.shortName(objFull)
                         local clsName = classNameOf(obj) or "BP_InteractableActor_C"
                         if activeRaccoons <= 1 then

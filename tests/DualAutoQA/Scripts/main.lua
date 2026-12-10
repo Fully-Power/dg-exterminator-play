@@ -3438,6 +3438,218 @@ local function handleCommand(cmd)
             end
         end
         writeResult(string.format("V130_ESCAPE_ENEMY ok=%s escOpen=%s err=%s", tostring(ok), escOpen, tostring(err)))
+
+    elseif cmd == "V131_LOAD_MISSION" then
+        local w, wgs, wName = nil, nil, nil
+        pcall(function()
+            w = pc:GetWorld()
+            if isValid(w) then
+                wgs = w.GameState
+                wName = safeName(w)
+            end
+        end)
+        if not isValid(wgs) then wgs = gs end
+        local ok, err = false, "no_gs"
+        local trigOk, inBoss = false, "?"
+        if isValid(wgs) then
+            ok, err = pcall(function() wgs:GameStateDebugID_Int("LoadMapMission") end)
+            pcall(function()
+                wgs.AddedStartingMissionStates = true
+                wgs:AddMissionState_Int("DynamiteHeist", nil)
+                wgs:AddMissionState_Int("WinUnlocksJimothy", nil)
+            end)
+            pcall(function()
+                for _, c in pairs(FindAllOf("BP_BossNPCCloset_C") or {}) do
+                    if isValid(c) and not string.find(safeName(c), "Default__", 1, true)
+                        and (not wName or safeName(c:GetWorld()) == wName)
+                        and c.WatchMainBossHP ~= true and c.Triggered ~= true then
+                        c:TriggerNPC()
+                        trigOk = true
+                        break
+                    end
+                end
+            end)
+            pcall(function() inBoss = tostring(wgs.InBossFight) end)
+        end
+        writeResult(string.format("V131_LOAD_MISSION ok=%s trig=%s inBoss=%s err=%s",
+            tostring(ok), tostring(trigOk), inBoss, tostring(err)))
+
+    elseif cmd == "V131_STATE" then
+        local w, wgs, wName = nil, nil, nil
+        pcall(function()
+            w = pc:GetWorld()
+            if isValid(w) then
+                wgs = w.GameState
+                wName = safeName(w)
+            end
+        end)
+        if not isValid(wgs) then wgs = gs end
+        local function inCurWorld(obj)
+            if not isValid(obj) then return false end
+            if not wName then return true end
+            local ok, match = pcall(function() return safeName(obj:GetWorld()) == wName end)
+            return ok and match == true
+        end
+        local john, joe = nil, nil
+        pcall(function()
+            for _, e in pairs(FindAllOf("BP_Exterminator_C") or {}) do
+                if isValid(e) and not string.find(safeName(e), "Default__", 1, true) and inCurWorld(e) then
+                    local cls = ""
+                    pcall(function() cls = e:GetClass():GetFName():ToString() end)
+                    local tag = ""
+                    pcall(function() tag = tostring(e.BossTaskTag) end)
+                    if cls == "BP_Exterminator_Joe_C" or tag == "BossHP_Joe" then
+                        if not joe then joe = e end
+                    else
+                        if not john then john = e end
+                    end
+                end
+            end
+            for _, e in pairs(FindAllOf("BP_Exterminator_Joe_C") or {}) do
+                if isValid(e) and not string.find(safeName(e), "Default__", 1, true) and inCurWorld(e) then
+                    if not joe then joe = e end
+                end
+            end
+        end)
+        local function fmtBoss(b)
+            if not isValid(b) then return "missing" end
+            local arr, inB, hp, mhp, p2, def, dead, rake, par = "?", "?", "?", "?", "?", "?", "?", "?", "nil"
+            pcall(function() arr = tostring(b.Arrived) end)
+            pcall(function() inB = tostring(b.InBossFight) end)
+            pcall(function() hp = tostring(b.BossHP) end)
+            pcall(function() mhp = tostring(b.BossMAXHP) end)
+            pcall(function() p2 = tostring(b.BossPhase2Active) end)
+            pcall(function() def = tostring(b.Defeated) end)
+            pcall(function() dead = tostring(b.Dead) end)
+            pcall(function() rake = tostring(b.UseRakeGadget) end)
+            pcall(function()
+                local p = b:GetAttachParentActor()
+                if isValid(p) then par = p:GetClass():GetFName():ToString() end
+            end)
+            return string.format("arr=%s,inB=%s,hp=%s/%s,p2=%s,def=%s,dead=%s,rake=%s,par=%s",
+                arr, inB, hp, mhp, p2, def, dead, rake, par)
+        end
+        local inBoss, escOpen, won, lost, numP = "?", "?", "?", "?", "?"
+        if isValid(wgs) then
+            pcall(function() inBoss = tostring(wgs.InBossFight) end)
+            pcall(function() escOpen = tostring(wgs.EscapeOpen) end)
+            pcall(function() won = tostring(wgs.RaccoonsWonTheLevel) end)
+            pcall(function() lost = tostring(wgs.RaccoonsLostTheLevel) end)
+            pcall(function() numP = tostring(wgs.NumOfPlayers) end)
+        end
+        local hideDoor, keyDoor = "?", "?"
+        pcall(function()
+            for _, d in pairs(FindAllOf("BP_HideoutDoors_C") or {}) do
+                if isValid(d) and not string.find(safeName(d), "Default__", 1, true) and inCurWorld(d) then
+                    hideDoor = string.format("%s/%s", tostring(d.IsCoOpInteractible), tostring(d.CoOpInteractible_CustomPlayerCount))
+                    break
+                end
+            end
+        end)
+        pcall(function()
+            for _, d in pairs(FindAllOf("BP_VaultKeyDoor_C") or {}) do
+                if isValid(d) and not string.find(safeName(d), "Default__", 1, true) and inCurWorld(d) then
+                    local drops = 0
+                    pcall(function() drops = d.DroppedKeyIDs:GetArrayNum() end)
+                    keyDoor = string.format("req=%s/%s,open=%s,keys=%d", tostring(d.RequiredCount), tostring(d.RequiredKeyholes), tostring(d.VaultOpen), drops)
+                    break
+                end
+            end
+        end)
+        local closetPct, closetTrig = "?", "?"
+        pcall(function()
+            for _, c in pairs(FindAllOf("BP_BossNPCCloset_C") or {}) do
+                if isValid(c) and not string.find(safeName(c), "Default__", 1, true) and inCurWorld(c) and c.WatchMainBossHP == true then
+                    closetPct = tostring(c.TriggerHPPercent)
+                    closetTrig = tostring(c.Triggered)
+                    break
+                end
+            end
+        end)
+        writeResult(string.format(
+            "V131_STATE inBoss=%s escOpen=%s won=%s lost=%s numP=%s hideDoor=%s keyDoor=%s closet=%s/%s john=[%s] joe=[%s]",
+            inBoss, escOpen, won, lost, numP, hideDoor, keyDoor, closetPct, closetTrig, fmtBoss(john), fmtBoss(joe)))
+
+    elseif string.sub(cmd, 1, 18) == "V131_DAMAGE_TARGET" then
+        local who, dmgStr = string.match(cmd, "^V131_DAMAGE_TARGET%s+(%S+)%s+(%S+)")
+        local dmg = tonumber(dmgStr) or 30
+        who = string.lower(who or "john")
+        local w, wName = nil, nil
+        pcall(function() w = pc:GetWorld(); if isValid(w) then wName = safeName(w) end end)
+        local target = nil
+        local racs = {}
+        pcall(function()
+            for _, r in pairs(FindAllOf("BP_Raccoon_C") or {}) do
+                if isValid(r) and not string.find(safeName(r), "Default__", 1, true) and (not wName or safeName(r:GetWorld()) == wName) then
+                    racs[#racs + 1] = r
+                end
+            end
+            for _, e in pairs(FindAllOf("BP_Exterminator_C") or {}) do
+                if isValid(e) and not string.find(safeName(e), "Default__", 1, true) and (not wName or safeName(e:GetWorld()) == wName) then
+                    local cls = ""
+                    pcall(function() cls = e:GetClass():GetFName():ToString() end)
+                    local tag = ""
+                    pcall(function() tag = tostring(e.BossTaskTag) end)
+                    local isJoe = (cls == "BP_Exterminator_Joe_C" or tag == "BossHP_Joe")
+                    if (who == "joe" and isJoe) or (who ~= "joe" and not isJoe) then
+                        target = e
+                        break
+                    end
+                end
+            end
+        end)
+        local _, enemy = getEnemyAndDriverRaccoon(target, racs)
+        local enemyPS = isValid(enemy) and enemy.PlayerState or nil
+        local ok, err = false, "no_target"
+        if isValid(target) then
+            ok, err = pcall(function()
+                target:BossFight_DamageExterminator_Int(dmg, enemyPS, 0)
+            end)
+        end
+        local hp, maxHp, def = "?", "?", "?"
+        if isValid(target) then
+            pcall(function() hp = tostring(target.BossHP) end)
+            pcall(function() maxHp = tostring(target.BossMAXHP) end)
+            pcall(function() def = tostring(target.Defeated) end)
+        end
+        writeResult(string.format("V131_DAMAGE_TARGET ok=%s who=%s dmg=%.0f hp=%s/%s def=%s err=%s",
+            tostring(ok), who, dmg, hp, maxHp, def, tostring(err)))
+
+    elseif cmd == "V131_COMPLETE_RESCUE" then
+        local w, wgs, wName = nil, nil, nil
+        pcall(function() w = pc:GetWorld(); if isValid(w) then wgs = w.GameState; wName = safeName(w) end end)
+        if not isValid(wgs) then wgs = gs end
+        local enemyPS = nil
+        pcall(function()
+            local exterm = select(1, getExtermAndRaccoons())
+            local racs = {}
+            for _, r in pairs(FindAllOf("BP_Raccoon_C") or {}) do
+                if isValid(r) and not string.find(safeName(r), "Default__", 1, true) and (not wName or safeName(r:GetWorld()) == wName) then
+                    racs[#racs + 1] = r
+                end
+            end
+            local _, enemy = getEnemyAndDriverRaccoon(exterm, racs)
+            if isValid(enemy) then enemyPS = enemy.PlayerState end
+        end)
+        local ok, err = false, "no_gs"
+        local preDiag, postDiag = "", ""
+        local function fmtTaskDiag(gsObj)
+            local tCnt, cCnt, cm = -1, -1, "?"
+            pcall(function() tCnt = gsObj.CurrentMission.Tasks_50_34F6085D48A9AA3BFA03E68ABABBE1CB:GetArrayNum() end)
+            pcall(function() cCnt = gsObj.CompletedTasks:GetArrayNum() end)
+            pcall(function() cm = tostring(gsObj.CompletedMission) end)
+            return string.format("t=%d,c=%d,cm=%s", tCnt, cCnt, cm)
+        end
+        if isValid(wgs) then
+            preDiag = fmtTaskDiag(wgs)
+            ok, err = pcall(function()
+                wgs:Debug_CompleteAllTasks_Int(enemyPS, false, false, 0)
+            end)
+            postDiag = fmtTaskDiag(wgs)
+        end
+        local escOpen = "?"
+        pcall(function() if isValid(wgs) then escOpen = tostring(wgs.EscapeOpen) end end)
+        writeResult(string.format("V131_COMPLETE_RESCUE ok=%s escOpen=%s pre=[%s] post=[%s] err=%s", tostring(ok), escOpen, preDiag, postDiag, tostring(err)))
     end
 end
 

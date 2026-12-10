@@ -323,6 +323,22 @@ M.MAPS = {
             },
         },
     },
+    map_hideout_1b = {
+        indoor = true,
+        vanTrack = { mode = "endcam_push" },
+        shots = {
+            {
+                id = "endcam_glide", label = "灭杀总部 · 竞技场入口", mode = "endcam_glide", duration = 7.0,
+                offsetFrom = { right = -160, forward = -30, up = 20 }, offsetTo = { right = 160, forward = 100, up = 10 },
+                yawDelta = { -7, 7 }, pitchDelta = { 0, -1 },
+            },
+            {
+                id = "rail_1", label = "Boss 竞技场 · 高空俯瞰", mode = "rail", duration = 7.5,
+                from = { X = 715, Y = -285, Z = 540 }, to = { X = 715, Y = -2200, Z = 650 },
+                lookFrom = { X = 715, Y = -2600, Z = 320 }, lookTo = { X = 715, Y = -3600, Z = 420 },
+            },
+        },
+    },
 }
 
 return M

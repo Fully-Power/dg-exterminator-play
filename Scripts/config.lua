@@ -5,7 +5,7 @@ local config = {
     -- 第一部分：房主 / 玩家常用玩法配置（可按开黑习惯自由调整）
     -- ======================================================================
 
-    version = "1.3.0",
+    version = "1.3.1",
 
     protocolVersion = 110, -- 联机握手使用的 FRotator.Roll 协议号（1..359）。
 
@@ -29,11 +29,16 @@ local config = {
 
     -- 未启用对抗支持的 Boss 图进图时回退原版合作。
     fallbackVanillaOnBossMaps = true,
-    -- 单 Boss 图的非对称对抗配置
+    -- Boss 图的非对称对抗配置
     bossMaps = {
         enabled = true,
         hideout02 = true,
-        hideout1B = false,              -- 双 Boss 图默认回退原版合作
+        hideout1B = true,               -- 设为 false 时由 BossGuard 回退原版合作
+        hideout1BRelayToJoe = true,     -- John 战败后自动接管存活的副 Boss Joe
+        hideout1BSequentialRelay = true, -- 仅 John 倒下时放出 Joe，设为 false 沿用原版 66% 血量同场
+        hideout1BRelayDelaySec = 0.65,  -- Joe 激活后等待原生柜门动画的接管延迟（秒）
+        hideout1BJohnHpByRaccoons = { [1] = 50, [2] = 75, [3] = 100 }, -- John 按敌方浣熊人数缩放血量
+        hideout1BJoeHpByRaccoons = { [1] = 45, [2] = 70, [3] = 90 }, -- Joe 按敌方浣熊人数缩放血量
         arrivalWaitSec = 1.0,
         bossHpByRaccoons = {            -- 非正数或 nil 沿用原版血量
             [1] = 60,

@@ -149,7 +149,7 @@ local function getAllExterminatorsClient()
     return out
 end
 
-local function findTakeoverExterm(myPawn)
+local function findTakeoverExterm(myPawn, previousExtermName, attachedOnly)
     if not isValidObj(myPawn) then return nil end
     local myName = fullNameOf(myPawn)
     if not myName then return nil end
@@ -157,9 +157,15 @@ local function findTakeoverExterm(myPawn)
     local list = getAllExterminatorsClient()
     if #list == 0 then return nil end
 
+    local function isCandidate(ex)
+        if not isValidObj(ex) or bossfight.isBossDefeated(ex) then return false end
+        if not previousExtermName then return true end
+        local exFull = fullNameOf(ex)
+        return exFull ~= previousExtermName and bossfight.isHideout1BEnabled(exFull) and bossfight.isJoeBoss(ex)
+    end
     -- 第一轮：直接匹配 Attach 到本客机浣熊上的灭杀员
     for _, ex in ipairs(list) do
-        if isValidObj(ex) then
+        if isCandidate(ex) then
             local parent = nil
             pcall(function() parent = ex:GetAttachParentActor() end)
             if isValidObj(parent) and fullNameOf(parent) == myName then
@@ -171,14 +177,14 @@ local function findTakeoverExterm(myPawn)
     -- 等待期的隐藏 Pawn 可能碰巧靠近原版灭杀员，hybrid 识别先等房主确认交接。
     if (C.preWaitActive or C.preWaitPendingPC) and not C.preWaitHandoff then return nil end
     -- 第二轮：hybrid 模式下，当本机浣熊已被房主隐藏且位于某灭杀员附近（XY<=220, |Z差|<=220）时识别接管
-    if not isPawnHidden(myPawn) then return nil end
+    if attachedOnly or not isPawnHidden(myPawn) then return nil end
     local myLoc = nil
     pcall(function() myLoc = myPawn:K2_GetActorLocation() end)
     if not myLoc then return nil end
 
     local bestEx, bestDist = nil, 1e12
     for _, ex in ipairs(list) do
-        if isValidObj(ex) then
+        if isCandidate(ex) and (not bossfight.isHideout1BEnabled(fullNameOf(ex)) or bossfight.isBossFightActive(ex)) then
             pcall(function()
                 local exLoc = ex:K2_GetActorLocation()
                 local dx = exLoc.X - myLoc.X
@@ -477,7 +483,7 @@ local function setLocalGhostPhysics(myPawn, myPawnName, exterm, enabled)
                 local root = exterm:K2_GetRootComponent()
                 if isValidObj(root) then root:SetUsingAbsoluteRotation(false) end
             end)
-            local bossDefeated = bossfight.isBossDefeated(exterm)
+            local bossDefeated = bossfight.shouldFreezeOnDefeat(exterm)
             if not bossDefeated then
                 pcall(function()
                     if C.savedExtermRepMove ~= nil then
@@ -1176,7 +1182,7 @@ local function tickClientPreMatchWait()
     previewcam.tick(ticksToSec(1))
 end
 
-local function enterClientMode(myPC, myPawn, exterm)
+local function enterClientMode(myPC, myPawn, exterm, isBossRelay)
     local myName = fullNameOf(myPawn)
     local exName = fullNameOf(exterm)
     if not myName or not exName or bossfight.isBossDefeated(exterm) then return end
@@ -1426,6 +1432,7 @@ local function enterClientMode(myPC, myPawn, exterm)
     skills.installFlashlightHooks()
     skills.setFlashlightDesired(exterm, false)
     util.log("客机伴随模式已激活: exterm=%s speed=%.1f", util.shortName(exName), exSpeed)
+    if isBossRelay then return end
     if config.contextualHints ~= false then
         hints.onTakeoverStart(true)
     else
@@ -1433,7 +1440,7 @@ local function enterClientMode(myPC, myPawn, exterm)
     end
 end
 
-exitClientMode = function(skipWrites)
+exitClientMode = function(skipWrites, isBossRelay)
     C.pendingWarpFlush = nil
     if skipWrites then inputblock.reset() else inputblock.restore() end
     if not skipWrites and isValidObj(C.myPawn) then
@@ -1481,7 +1488,7 @@ exitClientMode = function(skipWrites)
         setLocalAntiClimb(C.myPawn, false)
         setLocalGhostPhysics(C.myPawn, C.myPawnName, C.exterm, false)
         stealth.exit()
-        util.notify("灭杀员接管已结束，已恢复普通浣熊")
+        if not isBossRelay then util.notify("灭杀员接管已结束，已恢复普通浣熊") end
     else
         stealth.reset()
     end
@@ -1786,10 +1793,10 @@ end
 
 function M.triggerSkill(skillName)
     if not C.active or not isValidObj(C.myPC) then return false end
-    if skillName ~= "flashlight" and (bossfight.isBossDefeated(C.exterm)
-        or (C.immobilizedReason == "exterm.Defeated" and bossfight.isHideout02Enabled(C.extermName)
+    if skillName ~= "flashlight" and (bossfight.shouldFreezeOnDefeat(C.exterm)
+        or (C.immobilizedReason == "exterm.Defeated" and bossfight.isBossMapEnabled(C.extermName)
             and config.bossMaps.freezeOnDefeat ~= false)) then
-        util.notify("Boss John 已被击败，等待浣熊撤离...")
+        util.notify(string.format("Boss %s 已被击败，等待浣熊撤离...", bossfight.getBossLabel(C.exterm)))
         return false
     end
     local sk = config.skills or {}
@@ -2290,15 +2297,15 @@ local function smoothObservedExterms()
             local w = isValidObj(lpc) and lpc:GetWorld() or nil
             local gs = isValidObj(w) and w.GameState or nil
             if not isValidObj(gs) then return end
-            local isHideout02 = bossfight.isHideout02Enabled(fullNameOf(w))
-            if config.fixMultiPlayerScaling ~= false or isHideout02 then
+            local isBossMap = bossfight.isBossMapEnabled(fullNameOf(w))
+            if config.fixMultiPlayerScaling ~= false or isBossMap then
                 local arr = gs.PlayerArray
                 if arr and type(arr.GetArrayNum) == "function" then
                     local n = arr:GetArrayNum()
                     if type(n) == "number" and n >= 2 then authoritativePlayers = n end
                 end
             end
-            bossCoopMirror = isHideout02 and config.scaleCoopTasks and not C.vanillaMirrorActive
+            bossCoopMirror = isBossMap and config.scaleCoopTasks and not C.vanillaMirrorActive
                 and authoritativePlayers >= 2 and gs.NumOfPlayers == authoritativePlayers - 1
         end)
     end
@@ -2352,7 +2359,7 @@ local function smoothObservedExterms()
             end
 
             if matched and exFull and not bossfight.isBossDefeated(ex)
-                and (not bossfight.isHideout02Enabled(exFull) or bossfight.isBossFightActive(ex)) then
+                and (not bossfight.isBossMapEnabled(exFull) or bossfight.isBossFightActive(ex)) then
                 activeKeys[exFull] = true
                 if not C.smoothedExterms[exFull] then
                     local origG, origSmooth = 1.0, nil
@@ -2529,8 +2536,30 @@ function M.tick()
         util.notify("未收到房主布夹确认，请重试")
     end
 
+    local watchRelay = C.active and bossfight.isHideout1BEnabled(C.extermName)
+        and config.bossMaps.hideout1BRelayToJoe ~= false and isValidObj(C.exterm) and not bossfight.isJoeBoss(C.exterm)
+    local johnDefeated = watchRelay and bossfight.isBossDefeated(C.exterm)
+    if watchRelay and (C.pendingWarpFlush or (johnDefeated and C.tickCount % 3 == 1)) then
+        local allowProximity = johnDefeated and not C.everAttached
+            and (C.pendingWarpFlush ~= nil or config.syncRemoteSpawnToExterm == false)
+        local attachedNow = findTakeoverExterm(C.myPawn, C.extermName, not allowProximity)
+        if isValidObj(attachedNow) then
+            local savedPC = isValidObj(C.myPC) and C.myPC or util.findLocalPC()
+            local savedPawn = C.myPawn
+            local savedWarp = C.pendingWarpFlush
+            if isValidObj(savedPC) then
+                exitClientMode(false, true)
+                C.pendingWarpFlush = savedWarp
+                enterClientMode(savedPC, savedPawn, attachedNow, true)
+                util.log("[BossFight][Client] 检测到 Boss 接力切换 -> %s", util.shortName(fullNameOf(attachedNow)))
+                return
+            end
+        end
+    end
+
     local wf = C.pendingWarpFlush
-    if wf then
+    -- Warp RPC 可能早于 Joe 的挂载复制，留给 Joe 的胶囊体握手使用。
+    if wf and not (johnDefeated and os.clock() - wf.clock < 1.0) then
         C.pendingWarpFlush = nil
         if config.syncRemoteSpawnToExterm ~= false then processPendingWarpFlush(wf) end
     end
@@ -2601,7 +2630,7 @@ function M.tick()
     local hiddenNow = isPawnHidden(C.myPawn)
     if not stillAttached and not hiddenNow then
         C.exitGraceTicks = C.exitGraceTicks + 1
-        if C.exitGraceTicks >= 10 then
+        if C.exitGraceTicks >= (johnDefeated and 30 or 10) then
             exitClientMode(false)
             return
         end
@@ -2609,7 +2638,7 @@ function M.tick()
         C.exitGraceTicks = 0
     end
 
-    if bossfight.isBossDefeated(C.exterm) then
+    if bossfight.shouldFreezeOnDefeat(C.exterm) then
         C.predict = nil
         C.trapPending = nil
         applyLocalImmobilize(C.myPawn, true, "exterm.Defeated")

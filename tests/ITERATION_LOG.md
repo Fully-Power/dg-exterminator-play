@@ -727,3 +727,33 @@
     - `9Z_SteamDirUntouched` **PASS**（本机 Steam 目录前后快照逐字节一致）
   - **视觉审阅**：肉眼确认 `shot_v130_host_boss_takeover.png`（房主接管 Boss John 持发光电扫帚稳踩地面）、`shot_v130_host_boss_defeated.png`（战败跪地头顶眩晕金星且面前 `dynamite_01` 未被拾取）、`shot_v130_client_boss_takeover.png`（客机接管同款 Boss 外观与手电正常）及黄金烟雾 `shot_01_takeover_camcap.png`（`sinkCm=-2.1cm / ArmLen=400.0`），均无穿模、陷地或视觉故障。
 - **分支**：`v1.3.0-test`（基于 `v1.2.2-test`，`master` 仍保持 `v1.00` 正式版未动，本机 Steam 游戏目录零修改）。
+
+
+---
+
+## v1.3.1（T07b：双 Boss 图 `Map_Hideout_1B` John→Joe 顺序接力 1vN 原型 — 2026-12-10）
+- **主题**：在保持 `protocolVersion=110` 向下兼容的前提下，将双 Boss 图 `Map_Hideout_1B`（*Operation: Jimothy* / `heist_hideout`）接入 1vN 对抗玩法：Phase 1 由房主/客机接管 Boss John（`BP_Exterminator_C_0`），禁止 Boss 自拾炸药并保留双锁孔金库门 `req=2/2`；通过压制 `WatchMainBossHP` 衣柜 `TriggerHPPercent -> 0` 实现受控**顺序接力（Sequential Relay）**——在 John 战败后保留其跪地遗体与眩晕金星、`delay=0.65s` 后唤醒并无缝将控制权移交至持钉耙 Boss Joe（`BP_Exterminator_Joe_C_0`），直至双 Boss 皆败 + 救出 Jimothy 后开启逃脱结算。全部能力由 `config.bossMaps.hideout1B` 及子开关独立可控。
+- **FModel 蓝图发现与关键工程实现**：
+  1. `DT_Heist_1Player.json` / `BP_VaultKeyDoor.cpp` / `BP_HideoutDoors.cpp` / `BP_BossNPCCloset.cpp` / `BP_Exterminator_Joe.cpp` 核验：`Map_Hideout_1B` 无货车，`BP_VaultKeyDoor_C_0` 需两把 Boss 掉落钥匙（`RequiredCount=2, RequiredKeyholes=2`），`BP_BossNPCCloset_C_1` 原生默认 `WatchMainBossHP=true, TriggerHPPercent=66` 会在 John 66% 血同时放出 AI Joe 导致双线并发，且 `BP_Exterminator.cpp:L7401` 要求 `InBossFight=true` 才可正常受击。
+  2. `coopscale.lua` 从 `TARGET_CLASSES` 中移除 `"BP_VaultKeyDoor_C"`，精确保留 `Map_Hideout_1B` 双钥匙开门闭环，同时保持 `BP_HideoutDoors_C`（`IsCoOpInteractible=false / CustomPlayerCount=1`）按敌方浣熊数缩放。
+  3. `bossfight.lua`（扩展至 `334` 行）新增 `isHideout1BEnabled`、`isJoeBoss`、`shouldFreezeOnDefeat`、`configureHideout1BClosets`、`findNextRelayBoss`、`ensureRelayBossActivated` 与按 Actor 独立记账的 `scaledByActor` HP 缩放（John `50/75/100`、Joe `45/70/90`）。
+  4. `puppet.lua` 与 `client.lua` 实现接力状态机：`tickDefeatedBoss()` 在 `hideout1BRelayDelaySec=0.65` 后使战败 John 执行 `AI_SetExterminatorDead_Int(true)`、`opts.isBossRelay` 脱离，再以 `opts.preserveSession` 无缝挂载到激活的 `BP_Exterminator_Joe_C_0`；客机 `client.lua` 检测到 `attachedNow ~= S.exterm` 时自动 `exitClientMode(false, true) -> enterClientMode(..., attachedNow, true)` 完成零断线交接。
+  5. `previewpresets.lua` / `previewcam.lua` / `skills.lua` / `lobbyflow.lua` 泛化 Boss 图准入与动态 Boss 文案，并补齐 `map_hideout_1b` 等待期预览机位。
+- **改动文件**：
+  - `Scripts/config.lua`：`version="1.3.0" -> "1.3.1"`（`protocolVersion=110`），开启 `bossMaps.hideout1B = true` 并新增 `hideout1BRelayToJoe`、`hideout1BSequentialRelay`、`hideout1BRelayDelaySec = 0.65`、`hideout1BJohnHpByRaccoons = {[1]=50,[2]=75,[3]=100}`、`hideout1BJoeHpByRaccoons = {[1]=45,[2]=70,[3]=90}`。
+  - `Scripts/bossfight.lua` / `Scripts/coopscale.lua` / `Scripts/puppet.lua` / `Scripts/client.lua` / `Scripts/skills.lua` / `Scripts/lobbyflow.lua` / `Scripts/previewpresets.lua` / `Scripts/previewcam.lua`。
+  - `tests/verify_v131_boss_hideout1b.ps1`（新建）与 `tests/DualAutoQA/Scripts/main.lua`（新增 `V131_LOAD_MISSION`、`V131_STATE`、`V131_DAMAGE_TARGET`、`V131_COMPLETE_RESCUE`）。
+- **实机验证证据（ALL PASS，`HostLuaErr=0 / ClientLuaErr=0 / DMP=0`，Steam 目录零触碰）**：
+  - **静态校验**：`autopilot_exec.ps1 -Op guard -Action verify-only` **26/26 脚本 `[OK]`**（UTF-8 无 BOM、0 违禁 API、`proto=110`）。
+  - **T07b `verify_v131_boss_hideout1b.ps1` 全量报告**（`tests\evidence\v1.3.1\v131_boss_hideout1b_20261210_143509\REPORT.md`，**9/9 100% ALL PASS**）：
+    - `0_StaticAndMirrorSync` **PASS**（26 脚本校验及 DualTest 四镜像 SHA-256 一致同步）
+    - `1A_R1_HostJohn_HP50_Doors_Closet0` **PASS**（`bossGuard=0, numP=1, hideDoor=false/1, keyDoor=req=2/2, closet=0.0/false, john=[arr=true,inB=true,hp=50/50], joe=[arr=false,inB=false,rake=true]`）
+    - `1B_R1_AntiDyn_SeqCloset_RelayJoe_HP45` **PASS**（`dyn=True` 防自拾炸药生效；John `22/50 (p2=true)` 时 `closet=0.0/false`、Joe 未提前放出；John 阵亡 `-8/50` 掉落钥匙 `keys=1` 后 `closet=0.0/true`，自动接力切至 `joe=[arr=true,inB=true,hp=45/45,rake=true,par=BP_Raccoon_C]` `relay=True`）
+    - `1C_R1_BothDefeated_Freeze_Rescue_Win` **PASS**（Joe 击杀 `-5/45 def=true dead=true, keys=2` → 战败冻结 `noTrap=True` → 补全任务 `escOpen=true, inBoss=false` → 浣熊撤离胜利 `won=true`）
+    - `2_R2_ClientRelay_JohnToJoe_Defeat_Win` **PASS**（`RETRY_MISSION` → 客机接管 John → 阵亡接力 Joe `[BossFight][Client] 检测到 Boss 接力切换 -> BP_Exterminator_Joe_C_0`，`tkDelta=2, cRelay=2` → Joe 战败客机技能冻结 `cBlk=True` → 逃脱 `won=true`）
+    - `3_R3_HostCycle_RelayJoe_And_Trap` **PASS**（二连 `RETRY_MISSION` → 房主 John→Joe 接力 `tkDelta=2` → Joe 存活期布设捕鼠夹 `trapR3=1`）
+    - `4_ProbeHealth_Version_Shots` **PASS**（`HostLuaErr=0 / ClientLuaErr=0 / DMP=0 / verOk=True / shots=True/True/True`）
+    - `5_1_GoldenSmoke` **PASS**（`-NoGameSync` `Map_Farm_01` 14/14 核心场景 + 双端 `CompatCheck`，`v131_boss_hideout1b_g1_core14_20261210_143642`）
+    - `9Z_SteamDirUntouched` **PASS**（本机 Steam 目录前后快照精确一致）
+  - **视觉审阅**：肉眼审阅 `shot_v131_host_john_takeover.png`（房主接管 John 双靴稳踩地面、手电点亮）、`shot_v131_client_joe_relay.png`（客机接力切换至持钉耙 Joe、近旁跪地眩晕金星 John 同框且双靴稳踩木地板）、`shot_v131_host_joe_relay.png`（房主切 Joe 后仓内手电正常、零陷地）及黄金烟雾 `shot_01_takeover_camcap.png`（`sinkCm=-2.2cm / ArmLen=400.0`），均无穿模、陷地或悬空故障。
+- **推送分支与 Tag**：研发主干 `dev` / 自动 Tag `v1.3.1-beta`（`master` 保持 `v1.00` 正式版未动，本机 Steam 目录零修改）。

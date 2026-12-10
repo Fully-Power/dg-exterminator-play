@@ -363,7 +363,7 @@ function M.handleNumberKey(num)
                 S.autoAssignedThisMap = false
                 S.arrivalDetectedTick = nil
                 S.arrivalDetectedClock = nil
-                if not bossfight.isHideout02Enabled(mapName) then coopscale.forceMissionPlayerCount(#players, true) end
+                if not bossfight.isBossMapEnabled(mapName) then coopscale.forceMissionPlayerCount(#players, true) end
                 hud.show("已选 [1] 随机模式：灭杀员到达后将随机抽取 1 名玩家", 3.5)
             else
                 S.lobbyPostSelectWaitMode = false
@@ -401,7 +401,8 @@ function M.handleNumberKey(num)
                 S.autoAssignedThisMap = true
                 S.arrivalDetectedTick = nil
                 S.arrivalDetectedClock = nil
-                if bossfight.isHideout02Enabled(mapName) then
+                if bossfight.isBossMapEnabled(mapName) then
+                    if bossfight.isHideout1BEnabled(mapName) then bossfight.restoreHideout1BClosets() end
                     if S.bossCoopScaledFor then
                         coopscale.restore()
                         S.bossCoopScaledFor = nil
@@ -445,7 +446,7 @@ function M.handleNumberKey(num)
                 S.autoAssignedThisMap = false
                 S.arrivalDetectedTick = nil
                 S.arrivalDetectedClock = nil
-                if not bossfight.isHideout02Enabled(mapName) then coopscale.forceMissionPlayerCount(#players, true) end
+                if not bossfight.isBossMapEnabled(mapName) then coopscale.forceMissionPlayerCount(#players, true) end
                 hud.show(string.format("已指定 [%s]：灭杀员到达后将自动接管", p.name), 3.5)
             else
                 S.lobbyPostSelectWaitMode = false
