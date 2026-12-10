@@ -2,6 +2,7 @@
 -- 灭杀员技能模块：抓捕/攻击浣熊、踢击、扔道具、开关手电、暴怒吼叫。
 local util = require("util")
 local config = require("config")
+local bossfight = require("bossfight")
 local telemetry = require("telemetry")
 local huntfeel = require("huntfeel")
 
@@ -870,8 +871,9 @@ function M.isHoldingItem(exterm)
     return false, false
 end
 
-local function isPickupCandidate(item, ctrl, extermWorld)
+local function isPickupCandidate(item, ctrl, extermWorld, blockDynamite)
     if not isValidObj(item) then return false end
+    if blockDynamite and bossfight.isDynamiteActor(item) then return false end
     local fn = fullNameOf(item)
     if fn and fn:find("Default__", 1, true) then return false end
     if classNameOf(item) == "BP_PhysicsItem_CoOp_C" then return false end
@@ -928,12 +930,13 @@ local function pickupWorldName(actor)
 end
 
 --- 在附近 350cm 内扫描地图物品作为 ItemScan 兜底
-local function findNearbyItemActor(exterm, maxRange)
+local function findNearbyItemActor(exterm, maxRange, isDynamiteBlocked)
     local exLoc = nil
     pcall(function() exLoc = exterm:K2_GetActorLocation() end)
     if not exLoc then return nil, nil end
 
-    local bestItem, bestDist = nil, maxRange or 350.0
+    local range = maxRange or 350.0
+    local bestItem, bestDist = nil, range
     local classes = { table.unpack(pickupItemClasses) }
     table.insert(classes, 2, "BP_PhysicsItem_CoOp_C")
     for _, clsName in ipairs(classes) do
@@ -941,7 +944,7 @@ local function findNearbyItemActor(exterm, maxRange)
             local list = FindAllOf(clsName)
             if not list then return end
             for _, item in pairs(list) do
-                if isValidObj(item) then
+                if isValidObj(item) and not isDynamiteBlocked(item, exLoc, range) then
                     local okPos, pos = pcall(function() return item:K2_GetActorLocation() end)
                     if okPos and pos then
                         local dx = pos.X - exLoc.X
@@ -961,7 +964,7 @@ local function findNearbyItemActor(exterm, maxRange)
     return bestItem, bestDist
 end
 
-local function findNearbyItemCandidates(exterm, maxRange, ctrl, maxCount)
+local function findNearbyItemCandidates(exterm, maxRange, ctrl, maxCount, isDynamiteBlocked)
     local candidates = {}
     local exLoc = nil
     pcall(function() exLoc = exterm:K2_GetActorLocation() end)
@@ -974,7 +977,7 @@ local function findNearbyItemCandidates(exterm, maxRange, ctrl, maxCount)
         local ok, list = pcall(FindAllOf, clsName)
         if ok and list then
             for _, item in pairs(list) do
-                if isPickupCandidate(item, ctrl, extermWorld) then
+                if not isDynamiteBlocked(item, exLoc, range) and isPickupCandidate(item, ctrl, extermWorld) then
                     local key = fullNameOf(item) or item
                     if not seen[key] then
                         seen[key] = true
@@ -1067,6 +1070,54 @@ function M.pickUpItem(exterm, state, driverPawn)
         pcall(function() ctrl = exterm:GetController() end)
     end
 
+    local extermWorld
+    local blockDynamite = false
+    local dynamiteBlockedLogged = false
+    if fixHeldItem or (bossfight.isEnabled() and config.bossMaps.preventBossSelfDynamite ~= false) then
+        extermWorld = pickupWorldName(exterm)
+    end
+    if bossfight.isEnabled() and config.bossMaps.hideout02 ~= false
+        and config.bossMaps.preventBossSelfDynamite ~= false then
+        local gs
+        pcall(function()
+            local world = exterm:GetWorld()
+            if isValidObj(world) then gs = world.GameState end
+        end)
+        blockDynamite = bossfight.isHideout02Enabled(extermWorld)
+            or (not bossfight.isHideout1BMap(extermWorld) and bossfight.isBossFightActive(exterm, gs))
+    end
+
+    local function isDynamiteBlocked(item, exLoc, range)
+        if not blockDynamite or not bossfight.isDynamiteActor(item) then return false end
+        if dynamiteBlockedLogged then return true end
+
+        if exLoc then
+            if not extermWorld or pickupWorldName(item) ~= extermWorld then return true end
+            local hid = false
+            pcall(function() hid = (item.bHiddenInGame == true) end)
+            if not hid then
+                pcall(function() hid = (item:IsHidden() == true) end)
+            end
+
+            local attached = false
+            pcall(function() attached = isValidObj(item:GetAttachParentActor()) end)
+            if hid or attached then return true end
+
+            local ok, nearby = pcall(function()
+                local pos = item:K2_GetActorLocation()
+                local dx = pos.X - exLoc.X
+                local dy = pos.Y - exLoc.Y
+                local dz = pos.Z - exLoc.Z
+                return dx * dx + dy * dy + dz * dz <= range * range
+            end)
+            if not ok or not nearby then return true end
+        end
+
+        util.log("[BossFight] 已阻止 Boss John 拾取炸药 (%s)", util.shortName(fullNameOf(item) or "Dynamite"))
+        dynamiteBlockedLogged = true
+        return true
+    end
+
     -- ItemScan 是 0 实参函数，不能传参数
     local itemActor = nil
     local okScan, res = pcall(function() return exterm:ItemScan() end)
@@ -1080,8 +1131,9 @@ function M.pickUpItem(exterm, state, driverPawn)
         util.log("ItemScan 调用异常: %s", tostring(res))
     end
 
+    if isDynamiteBlocked(itemActor) then itemActor = nil end
+
     if fixHeldItem then
-        local extermWorld = pickupWorldName(exterm)
         local function hasNewHandMesh(hand)
             return hand.hasMesh and (not before.hasMesh or hand.meshName ~= before.meshName
                 or (hand.isVis and not before.isVis))
@@ -1090,7 +1142,7 @@ function M.pickUpItem(exterm, state, driverPawn)
             local name = util.shortName(fullNameOf(candidate) or "Item")
             local ok, err = pcall(function() exterm:PickUpItem_Int(candidate, true) end)
             local afterDirect = M.getHandState(exterm)
-            if not hasNewHandMesh(afterDirect) and isPickupCandidate(candidate, ctrl, extermWorld) then
+            if not hasNewHandMesh(afterDirect) and isPickupCandidate(candidate, ctrl, extermWorld, blockDynamite) then
                 ok, err = pcall(function() exterm:Server_HandlePickUpItem(candidate) end)
                 afterDirect = M.getHandState(exterm)
             end
@@ -1112,16 +1164,16 @@ function M.pickUpItem(exterm, state, driverPawn)
             attempts = 1
             if tryCandidate(itemActor) then return true end
         end
-        for _, candidate in ipairs(findNearbyItemCandidates(exterm, 350.0 + actionExtra, ctrl, 3)) do
+        for _, candidate in ipairs(findNearbyItemCandidates(exterm, 350.0 + actionExtra, ctrl, 3, isDynamiteBlocked)) do
             if attempts == 3 then break end
-            if candidate.key ~= scanKey and isPickupCandidate(candidate.item, ctrl, extermWorld) then
+            if candidate.key ~= scanKey and isPickupCandidate(candidate.item, ctrl, extermWorld, blockDynamite) then
                 attempts = attempts + 1
                 if tryCandidate(candidate.item) then return true end
             end
         end
     else
         if not isValidObj(itemActor) then
-            local nearItem, nearDist = findNearbyItemActor(exterm, 350.0 + actionExtra)
+            local nearItem, nearDist = findNearbyItemActor(exterm, 350.0 + actionExtra, isDynamiteBlocked)
             if isValidObj(nearItem) then
                 itemActor = nearItem
                 util.log("ItemScan 未返回，已通过 FindAllOf 找到最近物品 %s (%.0fcm)",
@@ -1145,6 +1197,11 @@ function M.pickUpItem(exterm, state, driverPawn)
         end
     end
 
+    -- 原版兜底会自行选物，无法应用炸药过滤。
+    if blockDynamite then
+        notifyDriverFeedback(driverPawn, "附近没有可拾取物品（Boss John 无法拾取炸药）")
+        return false
+    end
     local okCheck, errCheck = pcall(function() exterm:CheckForItemsToPickUp() end)
     local after = M.getHandState(exterm)
     util.log("[TRACE Q] after CheckForItemsToPickUp ok=%s err=%s hasMesh=%s meshName=%s isVis=%s throwing=%s",

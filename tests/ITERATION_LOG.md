@@ -696,4 +696,34 @@
     - `1E_ProbeHealth_Version_Shots` **PASS**（`HostLuaErr=0 / ClientLuaErr=0 / DMP=0 / proto=110 / hShot=True / cShot=True`）
     - `2_1 / 2_2 / 2_3_GoldenSmoke` **连续 3/3 PASS**（14/14 场景 + 双端 `CompatCheck` + `sinkCm=-2.2cm / ArmLen=400.0`）+ `9Z_SteamDirUntouched` **PASS**。
   - **视觉审阅**：肉眼确认 `shot_v122_host_trap.png`、`shot_v122_client_trap.png`（主客视角下新布设的红光捕鼠夹紧贴农场地表位于双靴正前方，零悬空零陷地零自踩）及烟雾第 3 轮 `shot_01_takeover_camcap.png`（双靴稳踩地面 `sinkCm=-2.2cm`、手电清晰、0 穿模悬空）。
-- **分支**：`v1.2.2-test`（`master` 仍保持 `v1.00` 正式版未动，本机 Steam 游戏目录零修改）。
+- **分支**：`v1.2.2-test`（`HEAD=bc871c52`，`master` 仍保持 `v1.00` 正式版未动，本机 Steam 游戏目录零修改）。
+
+
+---
+
+## v1.3.0（T07：单 Boss 图 `Map_Hideout_02` 1vN 非对称模式原型 — `Scripts/bossfight.lua` 第 26 脚本 + 炸药反自拾/二阶段狂暴/战败冻结撤离 win + `PlayerArray` 重开加速修复 — 2026-12-10）
+- **主题**：将原本回退原版合作的 `Map_Hideout_02`（*Belly of the Beast*，单 Boss John）接入 1vN 对抗玩法（`Map_Hideout_1B` 双 Boss 仍精确走 `[BossGuard]` 合作回退），在保持 `protocolVersion=110` 向下兼容的前提下新增第 26 个 Lua 脚本 `Scripts/bossfight.lua`（173 行）；全部行为由 `config.bossMaps` 独立开关控制。经 FModel 反编译核验、Codex CLI 编码、Antigravity 审校、`verify_v130_boss_hideout02.ps1` 单进程 3 轮 Boss 循环与 `-NoGameSync` 黄金烟雾 10/10 全绿验收封存至 `v1.3.0-test`。
+- **FModel 蓝图发现与关键工程修复**：
+  1. `BP_TreasurePedestal.cpp` 触发流程：`TriggerBossSequence()` 先激活藏身衣柜中的 John 并启动 `StartBossFight_Int()`，随后延迟 `RevealTaskDelay = 10s` 显露隐藏任务 `hideout2_defeatjohn`（`BossHP`）；当 `Vault` + `BigTeddy` + `hideout2_defeatjohn` 三项齐完成时 `BP_GameState` 原生调用 `OpenEscapeForRaccoons()`。
+  2. **修复 `RETRY_MISSION` 同图重开 7 秒等待隐患（`Scripts/puppet.lua:L3294-3320` + `config.filterArrivalPCsByWorld = true`）**：证实同图 `SeamlessTravel` 后新旧世界 `World:GetFullName()` 相同且未 GC 旧 `PlayerController` 仍有效，导致 `FindAllOf("PlayerController")` 误计 4 个控制器（实际 2 人）拖满 `maxWaitSec = 7.0s`。改为优先读取活跃世界 `GameState.PlayerArray:GetArrayNum()`，使同图重开后按配 `arrivalWaitSec = 1.0s` 准时接管。
+  3. **修复 `skills.lua` Shipping 环境 `IsHidden()` 异常中断日志问题**：`isDynamiteBlocked` 将 `bHiddenInGame`、`IsHidden()` 与 `GetAttachParentActor()` 拆分为独立 `pcall`，确保稳定输出 `[BossFight] 已阻止 Boss John 拾取炸药` 并拦截自拾炸药。
+- **改动文件**：
+  - `Scripts/bossfight.lua`（新建，173 行，第 26 脚本）：地图判别/双 Boss 回退门控、`scaleBossHealth`（1/2/3 敌方浣熊分别缩放 Boss HP `60/90/120` 含首轮满血回填纠偏）、`isDynamiteActor`（类与 `ItemID` 双识别）、`isBossDefeated`、主客战败清除扛人/双端告警与状态诊断 `dgex boss`。
+  - `Scripts/config.lua`：`version="1.2.2" -> "1.3.0"`（`protocolVersion=110` 不变），新增 `filterArrivalPCsByWorld = true` 与 `config.bossMaps`（`enabled=true`, `hideout02=true`, `hideout1B=false`, `arrivalWaitSec=1.0`, `bossHpByRaccoons={[1]=60,[2]=90,[3]=120}`, `freezeOnDefeat=true`, `preventBossSelfDynamite=true`）。
+  - `Scripts/lobbyflow.lua` / `Scripts/previewcam.lua` / `Scripts/puppet.lua` / `Scripts/skills.lua` / `Scripts/client.lua` / `Scripts/main.lua`：接入 `Map_Hideout_02` 放行与开局 `VaultDoor` 合作缩放、等待期 Boss HUD 文案、Boss 觉醒延迟到场 `1.0s` 接管、`bossP2` 狂暴移速曲线（实测 `518 -> 647`）、禁止 Boss 自拾炸药、战败（`Defeated`/`Dead`）原地冻结并双端禁技能直至浣熊撤离胜利，以及 `dgex boss` 查询命令。
+  - `tests/verify_v130_boss_hideout02.ps1`（新建）与 `tests/DualAutoQA/Scripts/main.lua`（新增 `V130_LOAD_MISSION`、`V130_BOSS_STATE`、`V130_TRIGGER_BOSS`、`V130_DAMAGE_BOSS`、`V130_PLACE_DYNAMITE`、`V130_ESCAPE_ENEMY`）。
+- **实机验证证据（10/10 ALL PASS，`HostLuaErr=0 / ClientLuaErr=0 / DMP=0`，Steam 目录零触碰）**：
+  - **静态校验**：`autopilot_exec.ps1 -Op guard -Action verify-only` **26/26 脚本 `[OK]`**（UTF-8 无 BOM、0 违禁 API、`proto=110`）。
+  - **T07 `verify_v130_boss_hideout02.ps1` 全量报告**（`tests\evidence\v1.3.0\v130_boss_hideout02_20261210_135832\REPORT.md`，**10/10 100% ALL PASS**）：
+    - `0_StaticAndMirrorSync` **PASS**（`26` 脚本校验及双开四镜像 SHA-256 同步）
+    - `1A_R1_Mode_VaultScale_PreWait` **PASS**（`bossGuard=0, numP=1, vaultCoop=false/1, hp=100 maxHp=100`）
+    - `1B_R1_TriggerBoss_Takeover_HP60` **PASS**（触发 `BP_TreasurePedestal_C_0` → `1.0s` 自动接管房主 Boss John → `150/150 -> 60/60`，`hp=60 maxHp=60, inBoss=true, arrived=true`）
+    - `1C_R1_AntiDynamite_Phase2_Speed` **PASS**（投放 `dynamite_01` 并清场尝试 `dgex pickup` → 日志 `[BossFight] 已阻止 Boss John 拾取炸药` 且零误拾；造成 35 伤 → `hp=25 maxHp=60, phase2=true`，触发 `[DynSpeed] 模式切换 bossP2 -> target=647 synced=647`）
+    - `1D_R1_BossDefeatFreeze_RaccoonEscapeWin` **PASS**（击杀至 `hp=-5, def=true, dead=true` → 原生开启逃脱 `escOpen=true`，`immobilized=true reason=exterm.Defeated`，攻/夹/暴怒全部受阻 `noTrap=True` → 浣熊撤离判定 `won=true`）
+    - `2_R2_ClientBoss_Takeover_Defeat_Win` **PASS**（`RETRY_MISSION` → 客机接管 Boss John `tkDelta=1, hp=60 maxHp=60` → 战败后客机技能拦截 `cBlk=True` → 逃脱 `won=true`）
+    - `3_R3_HostBoss_Cycle_And_Trap` **PASS**（二连 `RETRY_MISSION` → 房主再次接管 `tkDelta=1, hp=60/60` → 存活期布设捕鼠夹 `trapR3=1`）
+    - `4_ProbeHealth_Version_Shots` **PASS**（`HostLuaErr=0 / ClientLuaErr=0 / DMP=0 / verOk=True / shots=True/True/True`）
+    - `5_1_GoldenSmoke` **PASS**（`-NoGameSync` `Map_Farm_01` 14/14 核心 + 双端 `CompatCheck`，`v130_boss_hideout02_g1_20261210_140008`）
+    - `9Z_SteamDirUntouched` **PASS**（本机 Steam 目录前后快照逐字节一致）
+  - **视觉审阅**：肉眼确认 `shot_v130_host_boss_takeover.png`（房主接管 Boss John 持发光电扫帚稳踩地面）、`shot_v130_host_boss_defeated.png`（战败跪地头顶眩晕金星且面前 `dynamite_01` 未被拾取）、`shot_v130_client_boss_takeover.png`（客机接管同款 Boss 外观与手电正常）及黄金烟雾 `shot_01_takeover_camcap.png`（`sinkCm=-2.1cm / ArmLen=400.0`），均无穿模、陷地或视觉故障。
+- **分支**：`v1.3.0-test`（基于 `v1.2.2-test`，`master` 仍保持 `v1.00` 正式版未动，本机 Steam 游戏目录零修改）。

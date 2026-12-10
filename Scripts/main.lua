@@ -2,6 +2,7 @@
 -- 独立插件入口：游戏线程定时器、热键和控制台命令。
 local util = require("util")
 local config = require("config")
+local bossfight = require("bossfight")
 local puppet = require("puppet")
 local client = require("client")
 local netbridge = require("netbridge")
@@ -207,6 +208,8 @@ local function registerConsoleCommands()
                 ExecuteInGameThread(function() pcall(puppet.detach, false) end)
             elseif cmd == "dump" then
                 ExecuteInGameThread(function() pcall(puppet.dumpExterminatorInfo) end)
+            elseif cmd == "boss" then
+                ExecuteInGameThread(function() pcall(bossfight.logStatus) end)
             elseif cmd == "gates" then
                 ExecuteInGameThread(function() pcall(puppet.probeMapGates) end)
             elseif cmd == "stats" then
@@ -306,7 +309,7 @@ local function registerConsoleCommands()
             elseif cmd == "reload" then
                 util.log("请在游戏内直接按 Ctrl+R 重载全部 Mod（避免在脚本回调内自重载触发 UE4SS 崩溃）")
             else
-                util.log("用法: dgex list | next | toggle | random | exterm | stop | dump | gates | stats | huntfeel | tactical | compat | mode | attack | kick | pickup | throw | light | rage | trap | emote [1-8] | help | nextcam | cam <tour|cage|burrow|van|pause> | waitstatus | setmode <random|normal|pick|clear> [名] | host [地图] | join [IP] | dualstatus")
+                util.log("用法: dgex list | next | toggle | random | exterm | stop | dump | gates | boss | stats | huntfeel | tactical | compat | mode | attack | kick | pickup | throw | light | rage | trap | emote [1-8] | help | nextcam | cam <tour|cage|burrow|van|pause> | waitstatus | setmode <random|normal|pick|clear> [名] | host [地图] | join [IP] | dualstatus")
             end
             return true
         end)
@@ -421,4 +424,4 @@ util.log("==== DGExterminatorPlay v%s (proto=%d) 已加载 ====", config.version
 for _, b in ipairs(BINDINGS) do
     util.log("  %s", b.label)
 end
-util.log("  控制台命令: dgex list | next | toggle | random | exterm | stop | dump | gates | stats | huntfeel | tactical | compat | mode | attack | kick | pickup | throw | light | rage | trap | emote [1-8] | nextcam | cam <tour|cage|burrow|van|pause> | waitstatus | host | join | dualstatus")
+util.log("  控制台命令: dgex list | next | toggle | random | exterm | stop | dump | gates | boss | stats | huntfeel | tactical | compat | mode | attack | kick | pickup | throw | light | rage | trap | emote [1-8] | nextcam | cam <tour|cage|burrow|van|pause> | waitstatus | host | join | dualstatus")

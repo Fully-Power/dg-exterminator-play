@@ -2,6 +2,7 @@
 -- 核心逻辑：房主选择任意玩家（自己或队友），隐藏其浣熊并将其位置/速度/朝向同步到目标灭杀员。
 local util = require("util")
 local config = require("config")
+local bossfight = require("bossfight")
 local skills = require("skills")
 local stealth = require("stealth")
 local client = require("client")
@@ -1340,8 +1341,10 @@ local function leaveAttachMode(exterm)
             if isValidObj(root) then root:SetUsingAbsoluteRotation(false) end
         end)
         pcall(function() exterm:K2_DetachFromActor(1, 1, 1) end)
-        pcall(function() exterm:SetReplicateMovement(true) end)
-        setExtermSmoothSyncEnabled(exterm, true)
+        if not (S.isHideout02Boss and bossfight.isBossDefeated(exterm)) then
+            pcall(function() exterm:SetReplicateMovement(true) end)
+            setExtermSmoothSyncEnabled(exterm, true)
+        end
     end
     S.attached = false
 end
@@ -1491,6 +1494,7 @@ end
 
 local function guardExtermAIWakeup()
     local exterm = S.exterm
+    if S.isHideout02Boss and bossfight.isBossDefeated(exterm) then return end
     local ctrl = S.extermController
     local ctrlValid = isValidObj(ctrl)
     if not ctrlValid then
@@ -1887,6 +1891,7 @@ local function exitPreMatchWait(forTakeover, skipWrites)
         end
         if not forTakeover then
             coopscale.restore()
+            S.bossCoopScaledFor = nil
             if not isLocal and isValidObj(pc) then
                 pcall(function()
                     pc:OC_ExterminatorAlert(FText("[备战取消] 灭杀员备战已取消，已恢复自由浣熊"))
@@ -1945,7 +1950,9 @@ local function enterPreMatchWait(targetPlayer, onlineCount)
         previewcam.start(pc, pawn)
     else
         local ok, err = pcall(function()
-            pc:OC_ExterminatorAlert(FText("[灭杀员备战] 你已成为本局灭杀员！等待货车进场（空格切镜 / 1-4战术点 / F1看键位）"))
+            local waiting = bossfight.isHideout02Enabled(fullNameOf(pawn))
+                and "等待浣熊偷取金库大熊惊动 Boss John" or "等待货车进场"
+            pc:OC_ExterminatorAlert(FText("[灭杀员备战] 你已成为本局灭杀员！" .. waiting .. "（空格切镜 / 1-4战术点 / F1看键位）"))
         end)
         if not ok then
             util.log("[PreWait] 发送客机备战通知失败: %s", tostring(err))
@@ -2075,7 +2082,8 @@ function M.detach(skipWrites, disconnected)
             if not isValidObj(ctrl) then
                 pcall(function() ctrl = S.exterm:GetController() end)
             end
-            if disconnected then
+            local bossDefeated = S.isHideout02Boss and bossfight.isBossDefeated(S.exterm)
+            if disconnected and not bossDefeated then
                 local exterm, savedSpd = S.exterm, S.extermSavedSpeed
                 pcall(function() exterm:SetReplicateMovement(true) end)
                 setExtermSmoothSyncEnabled(exterm, true)
@@ -2092,8 +2100,8 @@ function M.detach(skipWrites, disconnected)
                     pcall(function() exterm:SetMaxWalkSpeed_Int(savedSpd) end)
                 end
             end
-            resumeExtermAI(ctrl, S.exterm)
-            if disconnected and isValidObj(ctrl) then
+            if not bossDefeated then resumeExtermAI(ctrl, S.exterm) end
+            if disconnected and not bossDefeated and isValidObj(ctrl) then
                 pcall(function() ctrl:ClearTargetActor_Int(true) end)
                 pcall(function()
                     local perc = ctrl.AIPerception or ctrl.PerceptionComponent
@@ -2288,6 +2296,7 @@ function M.listPlayersToLog()
 end
 
 function M.cycleExterminator()
+    if S.active and S.isHideout02Boss and bossfight.isBossDefeated(S.exterm) then return end
     local exterms = M.listExterminators()
     if #exterms == 0 then
         util.notify("当前地图里没有灭杀员（BP_Exterminator_C）")
@@ -2307,6 +2316,7 @@ function M.cycleExterminator()
 end
 
 function M.toggleMode()
+    if S.active and S.isHideout02Boss and bossfight.isBossDefeated(S.exterm) then return end
     S.mode = (S.mode == "attach") and "hybrid" or "attach"
     if S.active and isValidObj(S.driverPawn) and isValidObj(S.exterm) then
         if S.mode == "attach" then
@@ -2360,10 +2370,30 @@ local function isExtermLeavingVan(exterm)
     return leaving
 end
 
+local function canTakeOverBossMap(mapName, exterm)
+    if lobbyflow.shouldFallbackVanillaOnBossMap(mapName) then
+        util.notify("当前为 Boss 关卡，已自动切换为原版合作模式！")
+        return false
+    end
+    if not bossfight.isHideout02Enabled(mapName) then return true end
+    if S.roundMode == "normal" then
+        util.notify("当前已选择原版合作模式")
+        return false
+    end
+    if not bossfight.isBossFightActive(exterm, getActiveWorldGameState(true)) or bossfight.isBossDefeated(exterm) then
+        util.notify("请等待浣熊偷取金库大熊惊动 Boss John")
+        return false
+    end
+    return true
+end
+
 local function takeoverPlayer(targetPlayer, targetExterm)
     if compatcheck.isDegraded() then return end
     local driverPawn = targetPlayer.pawn
     local exterm = targetExterm.actor
+    local extermName = fullNameOf(exterm)
+    if not canTakeOverBossMap(extermName, exterm) then return end
+    S.isHideout02Boss = bossfight.isHideout02Enabled(extermName)
     local extermCtrl = nil
     pcall(function() extermCtrl = exterm:GetController() end)
 
@@ -2717,6 +2747,9 @@ local function takeoverPlayer(targetPlayer, targetExterm)
     else
         util.notify(takeoverMsg)
     end
+    if S.isHideout02Boss then
+        bossfight.onTakeover(exterm, math.max(1, #allPlayers - 1), getActiveWorldGameState(true), targetPlayer.pc, driverIsLocal)
+    end
 end
 
 function M.toggleControl()
@@ -2726,9 +2759,14 @@ function M.toggleControl()
     end
 
     if S.active then
+        if S.isHideout02Boss and bossfight.isBossDefeated(S.exterm) then
+            util.notify("Boss John 已被击败，等待浣熊撤离...")
+            return
+        end
         M.detach(false)
         return
     end
+    if not canTakeOverBossMap(lobbyflow.getCurrentWorldMapName()) then return end
 
     local players = M.listPlayers()
     if #players == 0 then
@@ -2777,6 +2815,7 @@ end
 
 function M.randomTakeover()
     if S.mapLoading or _G.DGEX_MAP_LOADING then return end
+    if not canTakeOverBossMap(lobbyflow.getCurrentWorldMapName(), S.exterm) then return end
     if S.preWaitActive then
         exitPreMatchWait(false, false)
         S.autoAssignedThisMap = true
@@ -2820,7 +2859,7 @@ function M.getCompatCheckScope(pc)
     if not ok or not mapName then return nil end
 
     if lobbyflow.isMissionMapName(mapName) then
-        if hasPawn and not lobbyflow.isBossMapName(mapName) then
+        if hasPawn and not lobbyflow.shouldFallbackVanillaOnBossMap(mapName) then
             if compatcheck.isMissionReady() then return "all" end
             S.compatMissionWaitSince = S.compatMissionWaitSince or os.clock()
             if os.clock() - S.compatMissionWaitSince >= 3.5 then return "all" end
@@ -2855,10 +2894,24 @@ end
 
 local function isExtermReadyAfterVanArrival(e)
     local actor = e.actor
+    if not isValidObj(actor) then return false end
+    if bossfight.isHideout02Enabled(e.full) then
+        local hid = false
+        local arrived = false
+        local inBoss = false
+        pcall(function() hid = (actor.bHidden == true) end)
+        if not hid then
+            pcall(function() hid = (actor.bHiddenInGame == true) end)
+        end
+        pcall(function() arrived = (actor.Arrived == true) end)
+        pcall(function() inBoss = (actor.InBossFight == true) end)
+        return (not hid) and (arrived or inBoss)
+    end
     local hid = false
-    pcall(function()
-        hid = (actor:IsHidden() == true) or (actor.bHidden == true)
-    end)
+    pcall(function() hid = (actor.bHidden == true) end)
+    if not hid then
+        pcall(function() hid = (actor:IsHidden() == true) end)
+    end
     if hid then return false end
 
     -- 仍在货车/父物体内（未下车）：绝不能提前接管，否则货车与笼子进场流程会中断
@@ -2928,6 +2981,14 @@ end
 
 local function isPreWaitMapEligible(exterms, readyExterms, mapFull)
     if not config.preMatchWait or config.preMatchWait.enabled == false or #readyExterms > 0 then return false end
+    if bossfight.isHideout02Enabled(mapFull) then
+        local gs = getActiveWorldGameState(true)
+        if not isValidObj(gs) then return false end
+        local ok, waiting = pcall(function()
+            return gs.ExterminatorSpawnStatus == 1 and gs.InBossFight ~= true
+        end)
+        return ok and waiting == true
+    end
     -- 到达检测对预置 Actor 还会等待移动采样，开局已在场的地图在这段时间也不应进备战。
     local mapName = string.lower(mapFull)
     for _, name in ipairs({ "map_hideout_01", "map_house_01b", "map_office_01b" }) do
@@ -2989,10 +3050,16 @@ local function tickArrivalWatcher()
     if (S.idleTickCount % 15) ~= 1 then return end
 
     local preWaitEnabled = config.preMatchWait and config.preMatchWait.enabled ~= false
+    local activeWorldName = nil
     local worldName
-    if preWaitEnabled then
-        pcall(function() worldName = fullNameOf(util.findLocalPC():GetWorld()) end)
-    end
+    pcall(function()
+        local pc = util.findLocalPC()
+        if isValidObj(pc) then
+            local current = fullNameOf(pc:GetWorld())
+            activeWorldName = current
+            if preWaitEnabled or bossfight.isHideout02Map(current) then worldName = current end
+        end
+    end)
     local players = M.listPlayers(worldName)
     local mapFull = (#players > 0) and (fullNameOf(players[1].pawn) or "") or ""
     if #players == 0 or not lobbyflow.isMissionMapName(mapFull) then
@@ -3000,7 +3067,7 @@ local function tickArrivalWatcher()
         return
     end
 
-    if config.fallbackVanillaOnBossMaps ~= false and lobbyflow.isBossMapName(mapFull) then
+    if lobbyflow.shouldFallbackVanillaOnBossMap(mapFull) then
         if not S.bossFallbackNotified then
             S.bossFallbackNotified = true
             S.roundMode = "normal"
@@ -3056,7 +3123,7 @@ local function tickArrivalWatcher()
     end
 
     if (not config.compatCheck or config.compatCheck.enabled ~= false)
-        and not S.compatMissionChecked and not lobbyflow.isBossMapName(mapFull) then return end
+        and not S.compatMissionChecked and not lobbyflow.shouldFallbackVanillaOnBossMap(mapFull) then return end
 
     -- 开局模式三选一：若选任务阶段或上局已设定玩法且开启 rememberRoundMode，进图自动沿用；否则弹出 1/2/3 菜单兜底
     if config.promptModeOnMissionStart ~= false and S.roundMode == nil then
@@ -3071,7 +3138,7 @@ local function tickArrivalWatcher()
                 S.autoAssignedThisMap = false
                 S.arrivalDetectedTick = nil
                 S.arrivalDetectedClock = nil
-                coopscale.forceMissionPlayerCount(#players, true)
+                if not bossfight.isHideout02Enabled(mapFull) then coopscale.forceMissionPlayerCount(#players, true) end
                 util.log("[ModeCarry] 进图自动沿用玩法: mode=random fromLobby=%s players=%d",
                     tostring(sessionPref.fromLobby), #players)
                 hud.show("本局已自动沿用玩法: [随机1vN]（按 0 可重选）", 4.0)
@@ -3105,7 +3172,7 @@ local function tickArrivalWatcher()
                     S.autoAssignedThisMap = false
                     S.arrivalDetectedTick = nil
                     S.arrivalDetectedClock = nil
-                    coopscale.forceMissionPlayerCount(#players, true)
+                    if not bossfight.isHideout02Enabled(mapFull) then coopscale.forceMissionPlayerCount(#players, true) end
                     util.log("[ModeCarry] 进图自动沿用玩法: mode=pick player=%s fromLobby=%s",
                         tostring(matchedP.name), tostring(sessionPref.fromLobby))
                     hud.show(string.format("本局已自动沿用指定灭杀员: [%s]（按 0 可重选）", matchedP.name), 4.0)
@@ -3168,6 +3235,11 @@ local function tickArrivalWatcher()
         return
     end
 
+    local isHideout02 = bossfight.isHideout02Enabled(mapFull)
+    if isHideout02 and #players >= 2 and S.bossCoopScaledFor ~= #players then
+        S.bossCoopScaledFor = #players
+        util.runQuietNotify(function() coopscale.apply(#players) end)
+    end
     local visibleExterms = {}
     for _, e in ipairs(exterms) do
         if isExtermReadyAfterVanArrival(e) then
@@ -3178,7 +3250,7 @@ local function tickArrivalWatcher()
         S.arrivalDetectedTick = nil
         S.arrivalDetectedClock = nil
         if preWaitEnabled and not S.preWaitActive and (S.roundMode == "random" or S.roundMode == "pick")
-            and not lobbyflow.isBossMapName(mapFull) and #players >= 2
+            and not lobbyflow.shouldFallbackVanillaOnBossMap(mapFull) and #players >= 2
             and isPreWaitMapEligible(exterms, visibleExterms, mapFull) and preWaitPlayersReady(players) then
             local idx = pickArrivalPlayerIdx(players)
             enterPreMatchWait(players[idx])
@@ -3186,35 +3258,73 @@ local function tickArrivalWatcher()
         return
     end
 
+    local waitSec = config.arrivalWaitSec or 3.0
+    if isHideout02 then
+        local actor = visibleExterms[1].actor
+        local ok, defeated = pcall(function()
+            return isValidObj(actor) and (actor.Defeated == true or actor.Dead == true)
+        end)
+        if ok and defeated then
+            if S.preWaitActive then
+                exitPreMatchWait(false, false)
+            elseif S.bossCoopScaledFor then
+                coopscale.restore()
+                S.bossCoopScaledFor = nil
+            end
+            S.roundMode = "normal"
+            S.autoAssignedThisMap = true
+            S.arrivalDetectedTick, S.arrivalDetectedClock = nil, nil
+            util.notify("Boss John 已被击败，已取消本局接管")
+            return
+        end
+        waitSec = config.bossMaps.arrivalWaitSec or 1.0
+    end
     if not S.arrivalDetectedClock then
         S.arrivalDetectedTick = S.idleTickCount
         S.arrivalDetectedClock = os.clock()
         util.log("检测到灭杀员到达 (%s)，等待 %.1f 秒后按模式(%s)接管...",
-            util.shortName(visibleExterms[1].full), config.arrivalWaitSec or 3.0, tostring(S.roundMode or "random"))
+            util.shortName(visibleExterms[1].full), waitSec, tostring(S.roundMode or "random"))
         return
     end
 
     local elapsedSec = os.clock() - S.arrivalDetectedClock
-    local waitSec = config.arrivalWaitSec or 3.0
     local maxWaitSec = config.arrivalMaxWaitSec or 7.0
     if elapsedSec < waitSec then return end
 
     local totalPCs = 0
-    pcall(function()
-        local list = FindAllOf("PlayerController")
-        if list then
-            for _, pc in pairs(list) do
-                if isValidObj(pc) then totalPCs = totalPCs + 1 end
+    local filterPCsByWorld = config.filterArrivalPCsByWorld ~= false
+    if filterPCsByWorld then
+        pcall(function()
+            local gs = getActiveWorldGameState(true)
+            local count = tonumber(gs.PlayerArray:GetArrayNum())
+            if count and count > 0 then
+                totalPCs = count
             end
-        end
-    end)
+        end)
+    end
+
+    if totalPCs == 0 then
+        pcall(function()
+            local list = FindAllOf("PlayerController")
+            if list then
+                for _, pc in pairs(list) do
+                    if isValidObj(pc) and (not filterPCsByWorld or not activeWorldName or isInWorld(pc, activeWorldName)) then
+                        totalPCs = totalPCs + 1
+                    end
+                end
+            end
+        end)
+    end
     if #players < totalPCs and elapsedSec < maxWaitSec then
         return
     end
-    if isExtermLeavingVan(visibleExterms[1].actor) and elapsedSec < (waitSec + 4.0) then
+    if not isHideout02 and isExtermLeavingVan(visibleExterms[1].actor) and elapsedSec < (waitSec + 4.0) then
         return
     end
 
+    if isHideout02 and not bossfight.isBossFightActive(visibleExterms[1].actor, getActiveWorldGameState(true)) then
+        return
+    end
     local idx, picked, remoteHandoff
     if S.preWaitActive then
         if dcfallback.isEnabled() then
@@ -3437,6 +3547,39 @@ function M.tick()
         S.disconnectCheckSoon = false
         dcfallback.checkActivePlayerDisconnects()
         if not S.active then return end
+    end
+
+    if S.isHideout02Boss then
+        local defeated = bossfight.isBossDefeated(S.exterm)
+        if defeated then
+            local firstDefeat = bossfight.tickHost(S.exterm, nil, nil, S.driverPC, S.driverIsLocal)
+            if firstDefeat then
+                M.setExtermKickOverlapTemp(false)
+                applyCampPenalty(false)
+                local driverPCFull = fullNameOf(S.driverPC)
+                local worldName = lobbyflow.getCurrentWorldMapName()
+                for _, player in ipairs(M.listPlayers(worldName)) do
+                    if not player.isLocal and player.pcFull ~= driverPCFull and isValidObj(player.pc) then
+                        pcall(function()
+                            player.pc:OC_ExterminatorAlert(FText("Boss John 已被击败！等待浣熊玩家从地洞撤离..."))
+                        end)
+                    end
+                end
+            end
+            applyImmobilizeState(S.driverPawn, true, "exterm.Defeated")
+            if firstDefeat or S.tickCount % 10 == 0 then
+                anticamp.update({ exterm = S.exterm, isLocalExterm = S.driverIsLocal == true, suspend = true },
+                    10 * (config.syncIntervalMs or 16) / 1000.0)
+            end
+            if S.tickCount % 15 == 5 then
+                coopscale.checkMatchEnd(S.driverPC, S.driverPawn, false)
+            end
+            return
+        end
+        if S.tickCount % 10 == 0 then
+            bossfight.tickHost(S.exterm, getActiveWorldGameState(true),
+                math.max(1, (S.lastKnownOnlineCount or #M.listPlayers()) - 1), S.driverPC, S.driverIsLocal)
+        end
     end
 
     -- 定期维持隐身、防爬墙、防蹲缩小、禁浣熊左键动作、防击晕、幽灵防重叠与无仇恨标志
@@ -3953,6 +4096,12 @@ end
 
 -- ---------------------------------------------------------------- 技能入口
 
+local function isBossSkillBlocked()
+    if not S.isHideout02Boss or not bossfight.isBossDefeated(S.exterm) then return false end
+    util.notify("Boss John 已被击败，等待浣熊撤离...")
+    return true
+end
+
 local function checkSkillReady(skillName, specificCdTicks, label)
     if not S.active or S.mapLoading or not isValidObj(S.exterm) then
         util.notify("请先按 P 附身灭杀员后再使用技能")
@@ -3991,6 +4140,7 @@ local function checkSkillReady(skillName, specificCdTicks, label)
 end
 
 function M.skillAttack()
+    if isBossSkillBlocked() then return end
     if S.active and anticamp.isPenalized() then
         util.notify("守门惩罚中：暂时无法抓捕（请离开撤离/任务点）")
         return
@@ -4015,6 +4165,7 @@ function M.skillAttack()
 end
 
 function M.skillKick()
+    if isBossSkillBlocked() then return end
     if not S.active or S.mapLoading or not isValidObj(S.exterm) then
         util.notify("请先按 P 附身灭杀员后再使用技能")
         return
@@ -4090,6 +4241,7 @@ function M.skillKick()
 end
 
 function M.skillPickUp()
+    if isBossSkillBlocked() then return end
     if not S.active or S.mapLoading or not isValidObj(S.exterm) then
         util.notify("请先按 P 附身灭杀员后再使用技能")
         return
@@ -4116,6 +4268,7 @@ function M.skillPickUp()
 end
 
 function M.skillThrow()
+    if isBossSkillBlocked() then return end
     local sk = config.skills or {}
     if not checkSkillReady("throwItem", sk.throwCooldownTicks or 60, "投掷") then return end
     if S.immobilized then
@@ -4203,6 +4356,7 @@ function M.handleRemoteSkill(pc, skillName, meta)
     if skillName == "clientReady" then
         if not S.driverIsLocal and not S.clientReadyReceived and isValidObj(S.driverPawn) and isValidObj(S.exterm) then
             S.clientReadyReceived = true
+            if S.isHideout02Boss and bossfight.isBossDefeated(S.exterm) then return end
             forceExitDriverRagdoll(S.driverPawn)
             pcall(function()
                 local cmc = S.driverPawn.CharacterMovement
@@ -4303,12 +4457,14 @@ function M.handleRemoteSkill(pc, skillName, meta)
 end
 
 function M.skillRage()
+    if isBossSkillBlocked() then return end
     local sk = config.skills or {}
     if not checkSkillReady("rage", sk.rageCooldownTicks or 750, "暴怒/挣脱") then return end
     skills.rage(S.exterm, S.extermController, S.driverName)
 end
 
 function M.skillPlaceTrap(remoteHintOverride)
+    if isBossSkillBlocked() then return false end
     if not S.active or S.mapLoading or _G.DGEX_MAP_LOADING then
         if S.driverIsLocal then util.notify("请先按 P 附身灭杀员后再使用技能") end
         return false
@@ -4346,6 +4502,7 @@ function M.skillPlaceTrap(remoteHintOverride)
 end
 
 function M.skillEmote(idx)
+    if isBossSkillBlocked() then return end
     if not S.active or S.mapLoading or not isValidObj(S.exterm) then return end
     if S.immobilized or (S.jailHandoffTicks or 0) > 0 then return end
     if not checkSkillReady("emote", 30, "动作") then return end
@@ -4356,6 +4513,9 @@ end
 -- ---------------------------------------------------------------- 换图 / 无缝切换（Retry Mission）处理
 
 local function resetAllMapState()
+    bossfight.reset()
+    S.isHideout02Boss = nil
+    S.bossCoopScaledFor = nil
     tactical.reset()
     telemetry.resetActive()
     pcall(compatcheck.reset)

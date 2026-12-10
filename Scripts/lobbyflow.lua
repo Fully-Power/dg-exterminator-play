@@ -1,6 +1,7 @@
 -- DGExterminatorPlay :: lobbyflow.lua
 local util = require("util")
 local config = require("config")
+local bossfight = require("bossfight")
 local coopscale = require("coopscale")
 local hud = require("hud")
 local compatcheck = require("compatcheck")
@@ -33,6 +34,10 @@ function M.isBossMapName(fullName)
     local lo = string.lower(fullName)
     return (lo:find("map_hideout_02", 1, true) ~= nil)
         or (lo:find("map_hideout_1b", 1, true) ~= nil)
+end
+
+function M.shouldFallbackVanillaOnBossMap(fullName)
+    return bossfight.shouldFallbackVanilla(fullName)
 end
 
 function M.isMissionMapName(fullName)
@@ -305,7 +310,7 @@ function M.openModeMenu()
         util.notify("请先进入大厅或任务地图后再选择玩法")
         return
     end
-    if not inLobby and config.fallbackVanillaOnBossMaps ~= false and M.isBossMapName(mapName) then
+    if not inLobby and M.shouldFallbackVanillaOnBossMap(mapName) then
         util.log("[BossGuard] 手动打开模式菜单被拦截 (%s)，Boss 关卡自动保持原版合作模式", util.shortName(mapName))
         util.notify("当前为 Boss 关卡，已自动切换为原版合作模式！")
         return
@@ -358,7 +363,7 @@ function M.handleNumberKey(num)
                 S.autoAssignedThisMap = false
                 S.arrivalDetectedTick = nil
                 S.arrivalDetectedClock = nil
-                coopscale.forceMissionPlayerCount(#players, true)
+                if not bossfight.isHideout02Enabled(mapName) then coopscale.forceMissionPlayerCount(#players, true) end
                 hud.show("已选 [1] 随机模式：灭杀员到达后将随机抽取 1 名玩家", 3.5)
             else
                 S.lobbyPostSelectWaitMode = false
@@ -396,7 +401,15 @@ function M.handleNumberKey(num)
                 S.autoAssignedThisMap = true
                 S.arrivalDetectedTick = nil
                 S.arrivalDetectedClock = nil
-                hud.show("已选 [3] 正常游戏（本局不自动变灭杀员，随时可按 P 手动接管或按 0 重选）", 3.5)
+                if bossfight.isHideout02Enabled(mapName) then
+                    if S.bossCoopScaledFor then
+                        coopscale.restore()
+                        S.bossCoopScaledFor = nil
+                    end
+                    hud.show("已选 [3] 原版合作（按 0 可重选）", 3.5)
+                else
+                    hud.show("已选 [3] 正常游戏（本局不自动变灭杀员，随时可按 P 手动接管或按 0 重选）", 3.5)
+                end
             else
                 S.lobbyPostSelectWaitMode = false
                 S.menuState = S.lobbyMissionUiOpen and "mode" or nil
@@ -432,7 +445,7 @@ function M.handleNumberKey(num)
                 S.autoAssignedThisMap = false
                 S.arrivalDetectedTick = nil
                 S.arrivalDetectedClock = nil
-                coopscale.forceMissionPlayerCount(#players, true)
+                if not bossfight.isHideout02Enabled(mapName) then coopscale.forceMissionPlayerCount(#players, true) end
                 hud.show(string.format("已指定 [%s]：灭杀员到达后将自动接管", p.name), 3.5)
             else
                 S.lobbyPostSelectWaitMode = false

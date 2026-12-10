@@ -3,6 +3,7 @@
 -- 幽灵碰撞忽略、防爬墙、受控硬直同步、其余浣熊视觉屏蔽，并通过 netbridge 发送技能键。
 local util = require("util")
 local config = require("config")
+local bossfight = require("bossfight")
 local stealth = require("stealth")
 local netbridge = require("netbridge")
 local anticamp = require("anticamp")
@@ -476,19 +477,22 @@ local function setLocalGhostPhysics(myPawn, myPawnName, exterm, enabled)
                 local root = exterm:K2_GetRootComponent()
                 if isValidObj(root) then root:SetUsingAbsoluteRotation(false) end
             end)
-            pcall(function()
-                if C.savedExtermRepMove ~= nil then
-                    exterm:SetReplicateMovement(C.savedExtermRepMove)
-                else
-                    exterm:SetReplicateMovement(true)
-                end
-            end)
-            setLocalExtermSmoothSync(exterm, true)
+            local bossDefeated = bossfight.isBossDefeated(exterm)
+            if not bossDefeated then
+                pcall(function()
+                    if C.savedExtermRepMove ~= nil then
+                        exterm:SetReplicateMovement(C.savedExtermRepMove)
+                    else
+                        exterm:SetReplicateMovement(true)
+                    end
+                end)
+                setLocalExtermSmoothSync(exterm, true)
+            end
             C.savedExtermRepMove = nil
             C.animInst = nil
             pcall(function()
                 local ecmc = exterm.CharacterMovement
-                if isValidObj(ecmc) then
+                if isValidObj(ecmc) and not bossDefeated then
                     if C.savedExtermGravity ~= nil then
                         ecmc.GravityScale = C.savedExtermGravity
                     end
@@ -1175,7 +1179,7 @@ end
 local function enterClientMode(myPC, myPawn, exterm)
     local myName = fullNameOf(myPawn)
     local exName = fullNameOf(exterm)
-    if not myName or not exName then return end
+    if not myName or not exName or bossfight.isBossDefeated(exterm) then return end
     -- 胶囊体握手及 C.savedSpeed 的读取沿用正式接管之前的原始 Pawn 状态。
     if C.preWaitActive or C.preWaitPendingPC then exitClientPreMatchWait(true, false) end
 
@@ -1782,6 +1786,12 @@ end
 
 function M.triggerSkill(skillName)
     if not C.active or not isValidObj(C.myPC) then return false end
+    if skillName ~= "flashlight" and (bossfight.isBossDefeated(C.exterm)
+        or (C.immobilizedReason == "exterm.Defeated" and bossfight.isHideout02Enabled(C.extermName)
+            and config.bossMaps.freezeOnDefeat ~= false)) then
+        util.notify("Boss John 已被击败，等待浣熊撤离...")
+        return false
+    end
     local sk = config.skills or {}
     local now = os.clock()
     if skillName == "placeTrap" then return triggerPlaceTrap(now) end
@@ -1945,7 +1955,7 @@ function M.triggerSkill(skillName)
 end
 
 local function restoreSingleObservedExterm(entry, nativeAI)
-    if not entry or not isValidObj(entry.exterm) then return end
+    if not entry or not isValidObj(entry.exterm) or bossfight.isBossDefeated(entry.exterm) then return end
     pcall(function()
         local root = entry.exterm:K2_GetRootComponent()
         if isValidObj(root) then root:SetUsingAbsoluteRotation(false) end
@@ -1983,7 +1993,7 @@ end
 
 --- 本地同步任意灭杀员代理的走路速度/加速度/朝向（驱动客机与观战浣熊客机共用）
 local function syncExtermAnimFromDriver(exterm, driverPawn, st)
-    if not isValidObj(exterm) or not isValidObj(driverPawn) then return end
+    if not isValidObj(exterm) or not isValidObj(driverPawn) or bossfight.isBossDefeated(exterm) then return end
     pcall(function()
         local dRot = driverPawn:K2_GetActorRotation()
         local dcmc = driverPawn.CharacterMovement
@@ -2213,7 +2223,7 @@ end
 
 local function tickObservedExterms()
     for _, entry in pairs(C.smoothedExterms) do
-        if isValidObj(entry.exterm) and isValidObj(entry.driverPawn) then
+        if isValidObj(entry.exterm) and isValidObj(entry.driverPawn) and not bossfight.isBossDefeated(entry.exterm) then
             local attached = false
             pcall(function()
                 local par = entry.exterm:GetAttachParentActor()
@@ -2273,21 +2283,32 @@ local function smoothObservedExterms()
     end)
 
     local authoritativePlayers = totalRaccoons
-    if config.fixMultiPlayerScaling ~= false then
+    local bossCoopMirror = false
+    if config.fixMultiPlayerScaling ~= false or bossfight.isEnabled() then
         pcall(function()
             local lpc = util.findLocalPC()
             local w = isValidObj(lpc) and lpc:GetWorld() or nil
             local gs = isValidObj(w) and w.GameState or nil
-            if isValidObj(gs) and gs.PlayerArray and type(gs.PlayerArray.GetArrayNum) == "function" then
-                local n = gs.PlayerArray:GetArrayNum()
-                if type(n) == "number" and n >= 2 then
-                    authoritativePlayers = n
+            if not isValidObj(gs) then return end
+            local isHideout02 = bossfight.isHideout02Enabled(fullNameOf(w))
+            if config.fixMultiPlayerScaling ~= false or isHideout02 then
+                local arr = gs.PlayerArray
+                if arr and type(arr.GetArrayNum) == "function" then
+                    local n = arr:GetArrayNum()
+                    if type(n) == "number" and n >= 2 then authoritativePlayers = n end
                 end
             end
+            bossCoopMirror = isHideout02 and config.scaleCoopTasks and not C.vanillaMirrorActive
+                and authoritativePlayers >= 2 and gs.NumOfPlayers == authoritativePlayers - 1
         end)
     end
 
+    if bossCoopMirror then
+        C.clientCoopMirrorActive = true
+        coopscale.applyClientMirror(authoritativePlayers)
+    end
     if #hiddenDrivers == 0 then
+        if bossCoopMirror then return end
         if next(C.smoothedExterms) ~= nil or C.clientCoopMirrorActive then
             restoreObservedExterms()
         end
@@ -2330,7 +2351,8 @@ local function smoothObservedExterms()
                 end
             end
 
-            if matched and exFull then
+            if matched and exFull and not bossfight.isBossDefeated(ex)
+                and (not bossfight.isHideout02Enabled(exFull) or bossfight.isBossFightActive(ex)) then
                 activeKeys[exFull] = true
                 if not C.smoothedExterms[exFull] then
                     local origG, origSmooth = 1.0, nil
@@ -2430,13 +2452,13 @@ local function smoothObservedExterms()
         end
     end
 
-    if next(C.smoothedExterms) ~= nil and authoritativePlayers >= 2 then
+    if (next(C.smoothedExterms) ~= nil or bossCoopMirror) and authoritativePlayers >= 2 then
         if C.vanillaMirrorActive then
             coopscale.restore()
             C.vanillaMirrorActive = false
         end
         C.clientCoopMirrorActive = true
-        coopscale.applyClientMirror(authoritativePlayers)
+        if not bossCoopMirror then coopscale.applyClientMirror(authoritativePlayers) end
         for _, entry in pairs(C.smoothedExterms) do
             if isValidObj(entry.driverPawn) then
                 pcall(function()
@@ -2536,7 +2558,7 @@ function M.tick()
                 end
             end
             if obsEx then
-                anticamp.update({ exterm = obsEx, isLocalExterm = false },
+                anticamp.update({ exterm = obsEx, isLocalExterm = false, suspend = bossfight.isBossDefeated(obsEx) },
                     10 * (config.syncIntervalMs or 16) / 1000.0)
             else
                 anticamp.idle()
@@ -2571,15 +2593,38 @@ function M.tick()
     end
 
     netbridge.tickClient(C.myPC)
-    if C.predict then
-        pcall(reconcileMontagePrediction)
-    end
-
     local stillAttached = false
     pcall(function()
         local parent = C.exterm:GetAttachParentActor()
         stillAttached = isValidObj(parent) and fullNameOf(parent) == C.myPawnName
     end)
+    local hiddenNow = isPawnHidden(C.myPawn)
+    if not stillAttached and not hiddenNow then
+        C.exitGraceTicks = C.exitGraceTicks + 1
+        if C.exitGraceTicks >= 10 then
+            exitClientMode(false)
+            return
+        end
+    else
+        C.exitGraceTicks = 0
+    end
+
+    if bossfight.isBossDefeated(C.exterm) then
+        C.predict = nil
+        C.trapPending = nil
+        applyLocalImmobilize(C.myPawn, true, "exterm.Defeated")
+        C.immobilizedReason = "exterm.Defeated"
+        if C.tickCount % 10 == 0 then
+            anticamp.update({ exterm = C.exterm, isLocalExterm = true, suspend = true },
+                10 * (config.syncIntervalMs or 16) / 1000.0)
+            C.campPenaltyApplied = false
+        end
+        return
+    end
+    if C.predict then
+        pcall(reconcileMontagePrediction)
+    end
+
     if stillAttached then
         C.everAttached = true
         C.detachedHiddenTicks = 0
@@ -2725,17 +2770,6 @@ function M.tick()
         sH, uH = capSH, capUH
         util.log("[ClientCapDiag] 稳定后校验: myZ=%.1f exZ=%.1f relZ=%s capScaledH=%s capUnscaledH=%s",
             myZ, exZ, tostring(relZ), tostring(sH), tostring(uH))
-    end
-
-    local hiddenNow = isPawnHidden(C.myPawn)
-    if not stillAttached and not hiddenNow then
-        C.exitGraceTicks = C.exitGraceTicks + 1
-        if C.exitGraceTicks >= 10 then
-            exitClientMode(false)
-            return
-        end
-    else
-        C.exitGraceTicks = 0
     end
 
     -- 房主入笼交接（startJailHandoff）期间会暂时 Detach 灭杀员交给 AI，此时 myPawn 仍隐藏：

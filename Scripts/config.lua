@@ -5,7 +5,7 @@ local config = {
     -- 第一部分：房主 / 玩家常用玩法配置（可按开黑习惯自由调整）
     -- ======================================================================
 
-    version = "1.2.2",
+    version = "1.3.0",
 
     protocolVersion = 110, -- 联机握手使用的 FRotator.Roll 协议号（1..359）。
 
@@ -27,12 +27,27 @@ local config = {
     -- 显示开局键位速查与局内提示，F1 可切换键位表。
     contextualHints = true,
 
-    -- Map_Hideout_02 和 Map_Hideout_1B 进图时提示并回退原版合作。
+    -- 未启用对抗支持的 Boss 图进图时回退原版合作。
     fallbackVanillaOnBossMaps = true,
+    -- 单 Boss 图的非对称对抗配置
+    bossMaps = {
+        enabled = true,
+        hideout02 = true,
+        hideout1B = false,              -- 双 Boss 图默认回退原版合作
+        arrivalWaitSec = 1.0,
+        bossHpByRaccoons = {            -- 非正数或 nil 沿用原版血量
+            [1] = 60,
+            [2] = 90,
+            [3] = 120,
+        },
+        freezeOnDefeat = true,
+        preventBossSelfDynamite = true,
+    },
 
     arrivalWaitSec = 3.0,    -- 检测到灭杀员后等待几秒（等所有客机人物就绪且下车）
 
     arrivalMaxWaitSec = 7.0, -- 最长等待秒数上限
+    filterArrivalPCsByWorld = true,
 
     -- 1v1 中敌方浣熊的笼中自救次数，房主和客机均适用。设为 0 时一次入笼即判负。
     soloSelfRescueLives = 1,

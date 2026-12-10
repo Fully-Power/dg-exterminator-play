@@ -41,10 +41,11 @@
    若返回 UP_TO_DATE 或 NO_TEST_BRANCHES，直接 3 秒安静退出（不跑游戏、不写报告）。
 2. 若返回 NEW_TARGET（有 PC1 新推的 v<ver>-test）：
    - 运行 pc2_qa_poller.ps1 -Action run-branch -Branch <branch> 拉取代码并同步到 PC2 的 DualTest 4 镜像（绝不改 PC2 的 Steam 游戏目录）；
-   - 在 qa_checkout 目录下依次运行重型验证电池：
-     (a) -NoGameSync 黄金烟雾（0ms）；
-     (b) 若 clumsy 就绪，跑 120ms + 1% 丢包 60Hz 丝滑度（run_smoothness_qa.ps1）；
-     (c) 逢小版本末尾或每第 2 个版本，用 3090 跑 1v3 四人局矩阵（run_m3_matrix.ps1）或 5 局连续闭环（run_m4_loop.ps1）；
+   - 在 qa_checkout 目录下**全程通过 `pc2_hidden_desktop_run.ps1` 在隐藏隔离桌面 `WinSta0\DGExQA_Hidden` 中执行官方测试套件**（严禁在默认桌面直接拉起游戏，严禁自己手写 `SetForegroundWindow` / 模拟按键绕路脚本！）：
+     - 示例：`powershell -NoProfile -ExecutionPolicy Bypass -File G:\DGExterminatorPlay\tests\pc2_qa_node\pc2_hidden_desktop_run.ps1 -ScriptPath G:\DGExterminatorPlay\tests\pc2_qa_node\qa_checkout\tests\run_v1_golden_smoke.ps1 -ScriptArgs "-NoGameSync"`
+     (a) `-NoGameSync` 黄金烟雾（0ms，`run_v1_golden_smoke.ps1`）；
+     (b) 若 `clumsy` 就绪，跑 120ms + 1% 丢包 60Hz 丝滑度（`run_smoothness_qa.ps1`）；
+     (c) 逢小版本末尾或每第 2 个版本，用 3090 跑 1v3 四人局矩阵（`run_m3_matrix.ps1`）或 5 局连续闭环（`run_m4_loop.ps1`）；
    - 用 read_file 肉眼审阅关键 HighResShot 截图（确认无陷地/穿模/悬空），审计 Host/Client 日志确认 0 LuaErr / 0 DMP / VersionCheck 一致；
    - 生成结构化验收报告（首行写明 VERDICT: PASS 或 VERDICT: FAIL，附每个套件耗时、关键指标、失败日志定位与修复建议），
      然后调用 pc2_qa_poller.ps1 -Action publish-verdict 推送到独立分支 qa-reports！

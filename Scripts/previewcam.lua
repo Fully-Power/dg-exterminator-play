@@ -1,6 +1,7 @@
 -- DGExterminatorPlay :: previewcam.lua
 -- 本地观战镜头。地图锚点及原版货车进度仅读取。
 local config = require("config")
+local bossfight = require("bossfight")
 local util = require("util")
 local hud = require("hud")
 local okPresets, previewpresets = pcall(require, "previewpresets")
@@ -530,6 +531,10 @@ local function currentPhase()
 end
 
 local function formatArrivalRhythm(gs, phase)
+    if P.isHideout02 or bossfight.isHideout02Enabled(readProperty(gs, "MapName")) then
+        if readProperty(gs, "InBossFight") == true then return "Boss John 已惊动！正在交接控制" end
+        if not P.vanMoving then return "潜入阶段 · 等待浣熊偷取金库大熊惊动 Boss John" end
+    end
     if phase == "van_arrived" then return "灭杀员已抵达！即将下车" end
     if phase == "van_moving" then
         local travelSec = readProperty(P.van, "TimeToArrive")
@@ -727,6 +732,9 @@ function M.start(pc, myPawn)
     }
     P.preset = findPreset(world)
     P.gs = gameStateOf(world)
+    local ok, worldName = pcall(function() return world:GetFullName() end)
+    P.isHideout02 = (ok and bossfight.isHideout02Enabled(worldName))
+        or bossfight.isHideout02Enabled(readProperty(P.gs, "MapName"))
     refreshLandmarks(P.gs)
     P.shots = buildShots(world)
     for idx = 1, #P.shots do
@@ -915,7 +923,12 @@ function M.tick(dtSec)
             refreshShots()
             if #P.shots > 0 then showHud(true) end
         end
-        if P.isHost and not P.alarmTriggered and isValidObj(gs) then
+        if P.isHideout02 then
+            if not P.bossAwakened and readProperty(gs, "InBossFight") == true then
+                P.bossAwakened = true
+                showHud(true)
+            end
+        elseif P.isHost and not P.alarmTriggered and isValidObj(gs) then
             local ok, reached = pcall(function()
                 local current, threshold = gs.StartGameCurrent, gs.StartGameThreshold
                 return type(current) == "number" and type(threshold) == "number"
