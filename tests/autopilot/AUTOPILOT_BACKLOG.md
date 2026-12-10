@@ -97,3 +97,4 @@
 | `2026-12-10 18:25` | `PASS` | `v1.3.5` (`proto=111`) 修复 `V` 轮盘左键确认与 `H/G` `OC_LaunchCharacter_Int` 客机击飞，Codex Review 后 3 轮 12/12 PASS，推 `dev` (`v1.3.5-beta`) |
 | `2026-12-10 21:05` | `CHORE` | 文档瘦身与治理加固：归档 `ITERATION_LOG` (`v0.69–v1.3.3`) 与 `V110` 台账、瘦身 `HANDOFF` / `BACKLOG`、锁定 Playbook 第 2 节、启用人工试玩闸门（`PAUSED_FOR_PLAYTEST`）与债务轮队列 |
 | `2026-12-10 21:45` | `RELEASE` | 经人类明确批准将 `v1.3.5` (`proto=111`, 28 脚本) 发布至 Gitee `master`（`dist/scripts_latest.zip` + `latest.json`）供好友联机试玩，安装器 5/5 沙盒与公网免登录 SHA-256 回拉校验通过 |
+| `2026-12-10 22:55` | `TOOL` | 在 `installer_template.bat` 新增 `[4]` 一键热采集诊断日志（打包 `diag_summary.txt` + `UE4SS.log` + 遥测 CSV + `mods.txt` 到桌面并自动复制文件到剪贴板/打开选中，6/6 沙盒与锁文件实测 PASS），重生成 `一键安装更新灭杀员Mod.bat` |

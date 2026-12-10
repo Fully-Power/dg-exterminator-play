@@ -26,6 +26,8 @@ $GAME_EXE     = 'RaccoonGame-Win64-Shipping.exe'
 $DRY_RUN      = ($env:DGEX_DRYRUN -eq '1')
 $REQ_ACTION   = if ($env:DGEX_ACTION) { $env:DGEX_ACTION.Trim().ToLower() } else { '' }
 $OVERRIDE_DIR = if ($env:DGEX_TARGET_WIN64) { $env:DGEX_TARGET_WIN64.Trim() } else { '' }
+$LOG_OUTDIR   = if ($env:DGEX_LOG_OUTDIR) { $env:DGEX_LOG_OUTDIR.Trim() } else { '' }
+$NO_EXPLORER  = ($env:DGEX_NOEXPLORER -eq '1') -or ($env:DGEX_NOPAUSE -eq '1')
 $BatDir       = if ($BatPath) { Split-Path -Parent $BatPath } else { (Get-Location).Path }
 
 Write-Host "============================================================" -ForegroundColor Cyan
@@ -219,6 +221,321 @@ function Invoke-UninstallMod {
     Write-Host "============================================================" -ForegroundColor Green
 }
 
+function Read-SharedFileBytes {
+    param(
+        [string]$Path,
+        [int]$MaxBytes = 12582912
+    )
+    $share = [System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete
+    $fs = New-Object System.IO.FileStream($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, $share)
+    try {
+        $total = $fs.Length
+        if ($total -le 0) { return (New-Object byte[] 0) }
+        if ($total -le $MaxBytes) {
+            $buf = New-Object byte[] ([int]$total)
+            $off = 0
+            while ($off -lt $buf.Length) {
+                $r = $fs.Read($buf, $off, $buf.Length - $off)
+                if ($r -le 0) { break }
+                $off += $r
+            }
+            if ($off -lt $buf.Length) {
+                $trimmed = New-Object byte[] $off
+                [Array]::Copy($buf, 0, $trimmed, 0, $off)
+                return $trimmed
+            }
+            return $buf
+        }
+        # Large log: keep first 64 KB (startup CompatCheck/VersionCheck) + tail
+        $headSize = 65536
+        $markerBytes = [System.Text.Encoding]::UTF8.GetBytes("`r`n`r`n... [DGEx Log Truncated: original $total bytes; kept first 64KB + tail] ...`r`n`r`n")
+        $tailSize = [Math]::Max(65536, $MaxBytes - $headSize - $markerBytes.Length)
+        $headBuf = New-Object byte[] $headSize
+        $hr = $fs.Read($headBuf, 0, $headSize)
+        [void]$fs.Seek([Math]::Max([long]$hr, $total - $tailSize), [System.IO.SeekOrigin]::Begin)
+        $tailBuf = New-Object byte[] $tailSize
+        $tr = 0
+        while ($tr -lt $tailSize) {
+            $r = $fs.Read($tailBuf, $tr, $tailSize - $tr)
+            if ($r -le 0) { break }
+            $tr += $r
+        }
+        $ms = New-Object System.IO.MemoryStream
+        try {
+            $ms.Write($headBuf, 0, $hr)
+            $ms.Write($markerBytes, 0, $markerBytes.Length)
+            $ms.Write($tailBuf, 0, $tr)
+            return $ms.ToArray()
+        } finally {
+            $ms.Dispose()
+        }
+    } finally {
+        $fs.Dispose()
+    }
+}
+
+function Add-ZipEntryBytes {
+    param(
+        [System.IO.Compression.ZipArchive]$Zip,
+        [string]$EntryName,
+        [byte[]]$Bytes
+    )
+    $entry = $Zip.CreateEntry($EntryName, [System.IO.Compression.CompressionLevel]::Optimal)
+    $st = $entry.Open()
+    try {
+        if ($Bytes -and $Bytes.Length -gt 0) {
+            $st.Write($Bytes, 0, $Bytes.Length)
+        }
+    } finally {
+        $st.Dispose()
+    }
+}
+
+function Protect-LogPath {
+    param([string]$Text)
+    if ([string]::IsNullOrEmpty($Text)) { return '' }
+    $out = $Text
+    if (-not [string]::IsNullOrWhiteSpace($env:USERPROFILE)) {
+        $out = $out.Replace($env:USERPROFILE, 'C:\Users\<USER>')
+    }
+    return $out
+}
+
+function Invoke-CollectLogs {
+    param([string]$Win64Dir)
+    Write-Host ""
+    Write-Host "[收集日志] 正在热采集 UE4SS 日志、环境信息与对局遥测（游戏运行中也可直接采集）..." -ForegroundColor Yellow
+
+    $note = ''
+    if ([string]::IsNullOrWhiteSpace($REQ_ACTION)) {
+        $note = (Read-Host '可选：简单描述遇到的问题或你的昵称（直接回车跳过）').Trim()
+    } elseif ($env:DGEX_LOG_NOTE) {
+        $note = $env:DGEX_LOG_NOTE.Trim()
+    }
+
+    $ue4ssDir    = Join-Path $Win64Dir 'ue4ss'
+    $modsDir     = Join-Path $ue4ssDir 'Mods'
+    $dgexDir     = Join-Path $modsDir 'DGExterminatorPlay'
+    $scriptsDir  = Join-Path $dgexDir 'Scripts'
+    $ue4ssLog    = Join-Path $ue4ssDir 'UE4SS.log'
+    $modsTxt     = Join-Path $modsDir 'mods.txt'
+    $telemetryCsv = Join-Path $dgexDir 'dgex_match_telemetry.csv'
+    $cfgPath     = Join-Path $scriptsDir 'config.lua'
+
+    $ver = Get-LocalInstalledVersion -Win64Dir $Win64Dir
+    if (-not $ver) { $ver = 'unknown' }
+    $proto = 'unknown'
+    if (Test-Path $cfgPath) {
+        try {
+            $cfgTxt = [System.IO.File]::ReadAllText($cfgPath, [System.Text.Encoding]::UTF8)
+            if ($cfgTxt -match 'protocolVersion\s*=\s*(\d+)') { $proto = $Matches[1] }
+        } catch {}
+    }
+
+    $gameRunning = (@(Get-Process -Name 'RaccoonGame-Win64-Shipping' -ErrorAction SilentlyContinue).Count -gt 0)
+    $luaFiles = if (Test-Path $scriptsDir) { @(Get-ChildItem -Path $scriptsDir -Filter '*.lua' -ErrorAction SilentlyContinue | Sort-Object Name) } else { @() }
+    $otherMods = if (Test-Path $modsDir) {
+        @(Get-ChildItem -Path $modsDir -Directory -ErrorAction SilentlyContinue | Where-Object {
+            $_.Name -ine 'shared' -and $_.Name -ine 'DGExterminatorPlay'
+        } | ForEach-Object { $_.Name })
+    } else { @() }
+
+    # Scan .dmp crash dumps (metadata only — never zip huge 34MB+ dumps!)
+    $dmpList = @()
+    foreach ($scanDir in @($ue4ssDir, $Win64Dir)) {
+        if (Test-Path $scanDir) {
+            $dmpList += @(Get-ChildItem -Path $scanDir -Filter '*.dmp' -File -ErrorAction SilentlyContinue)
+        }
+    }
+    $dmpList = @($dmpList | Sort-Object LastWriteTime -Descending)
+    $recentDmpCount = @($dmpList | Where-Object { ((Get-Date) - $_.LastWriteTime).TotalHours -le 24.0 }).Count
+
+    # Read UE4SS.log safely even while game holds an open write handle
+    $ue4ssBytes = $null
+    $errLines = New-Object System.Collections.Generic.List[string]
+    $keyLines = New-Object System.Collections.Generic.List[string]
+    $tailLines = @()
+    $ue4ssSize = 0
+    if (Test-Path $ue4ssLog) {
+        try {
+            $ue4ssSize = (Get-Item $ue4ssLog).Length
+            $ue4ssBytes = Read-SharedFileBytes -Path $ue4ssLog -MaxBytes 12582912
+            $logText = [System.Text.Encoding]::UTF8.GetString($ue4ssBytes)
+            $allLines = $logText -split "`r?`n"
+            foreach ($ln in $allLines) {
+                if ($ln -match '\[Lua\]\s*Error|Lua error|stack traceback|attempt to |Execution error|FATAL|Unhandled Exception|EXCEPTION_ACCESS_VIOLATION|\[DGExtermPlay\].*(错误|异常|失败|崩溃)') {
+                    [void]$errLines.Add($ln)
+                }
+                if ($ln -match '\[VersionCheck\]|\[CompatCheck\]|\[MatchEnd\]|\[BossFight\]|\[Balance\]|\[EmoteWheel\]|\[Tactical\]|\[Telemetry\]\[Match\]|\[AIGuard\]|\[TravelGuard\]') {
+                    [void]$keyLines.Add($ln)
+                }
+            }
+            $takeTail = [Math]::Min(80, $allLines.Length)
+            if ($takeTail -gt 0) {
+                $tailLines = $allLines[($allLines.Length - $takeTail)..($allLines.Length - 1)]
+            }
+        } catch {
+            Write-Host ("  [警告] 读取 UE4SS.log 失败: {0}" -f $_.Exception.Message) -ForegroundColor Yellow
+        }
+    }
+
+    # Build diag_summary.txt
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.AppendLine("=== DGExterminatorPlay 诊断日志摘要 ===")
+    [void]$sb.AppendLine(("收集时间      : {0}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')))
+    [void]$sb.AppendLine(("玩家备注      : {0}" -f $(if ([string]::IsNullOrWhiteSpace($note)) { '(无)' } else { $note })))
+    [void]$sb.AppendLine(("Mod 版本      : v{0} (protocolVersion={1})" -f $ver, $proto))
+    [void]$sb.AppendLine(("游戏运行中    : {0}" -f $gameRunning))
+    [void]$sb.AppendLine(("UE4SS 底座    : {0}" -f (Test-Ue4ssBasePresent -Win64Dir $Win64Dir)))
+    [void]$sb.AppendLine(("脚本数量      : {0} (完整性校验={1})" -f $luaFiles.Count, (Test-AllScriptsPresent -Win64Dir $Win64Dir)))
+    [void]$sb.AppendLine(("其他已装 Mod  : {0}" -f $(if ($otherMods.Count -gt 0) { $otherMods -join ', ' } else { '(无)' })))
+    [void]$sb.AppendLine(("游戏路径(脱敏): {0}" -f (Protect-LogPath $Win64Dir)))
+    [void]$sb.AppendLine(("UE4SS.log     : 存在={0}, 原始大小={1} bytes" -f (Test-Path $ue4ssLog), $ue4ssSize))
+    [void]$sb.AppendLine(("崩溃转储 .dmp : 总计={0}, 近24小时={1}" -f $dmpList.Count, $recentDmpCount))
+    [void]$sb.AppendLine(("报错/异常行   : {0} 条" -f $errLines.Count))
+    [void]$sb.AppendLine("")
+
+    [void]$sb.AppendLine("--- [1] 脚本清单与校验 (SHA-256 前8位) ---")
+    foreach ($lf in $luaFiles) {
+        $h8 = '????????'
+        try { $h8 = (Get-FileHash -Path $lf.FullName -Algorithm SHA256).Hash.Substring(0, 8) } catch {}
+        [void]$sb.AppendLine(("  {0,-22} {1,7} bytes  sha256={2}" -f $lf.Name, $lf.Length, $h8))
+    }
+    [void]$sb.AppendLine("")
+
+    [void]$sb.AppendLine("--- [2] mods.txt ---")
+    if (Test-Path $modsTxt) {
+        try {
+            $mtRaw = Read-SharedFileBytes -Path $modsTxt -MaxBytes 65536
+            foreach ($ml in ([System.Text.Encoding]::UTF8.GetString($mtRaw) -split "`r?`n")) {
+                [void]$sb.AppendLine("  $ml")
+            }
+        } catch { [void]$sb.AppendLine("  (读取失败)") }
+    } else {
+        [void]$sb.AppendLine("  (未找到 mods.txt)")
+    }
+    [void]$sb.AppendLine("")
+
+    [void]$sb.AppendLine("--- [3] 最近崩溃转储 .dmp（仅清单，不打包正文） ---")
+    if ($dmpList.Count -gt 0) {
+        foreach ($d in ($dmpList | Select-Object -First 10)) {
+            [void]$sb.AppendLine(("  {0}  {1,10} bytes  {2}" -f $d.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'), $d.Length, $d.Name))
+        }
+    } else {
+        [void]$sb.AppendLine("  (无 .dmp)")
+    }
+    [void]$sb.AppendLine("")
+
+    [void]$sb.AppendLine("--- [4] 关键事件摘录（最多最新 120 条） ---")
+    $kStart = [Math]::Max(0, $keyLines.Count - 120)
+    for ($ki = $kStart; $ki -lt $keyLines.Count; $ki++) {
+        [void]$sb.AppendLine((Protect-LogPath $keyLines[$ki]))
+    }
+    [void]$sb.AppendLine("")
+
+    [void]$sb.AppendLine("--- [5] 报错/异常行摘录（最多最新 120 条） ---")
+    if ($errLines.Count -gt 0) {
+        $eStart = [Math]::Max(0, $errLines.Count - 120)
+        for ($ei = $eStart; $ei -lt $errLines.Count; $ei++) {
+            [void]$sb.AppendLine((Protect-LogPath $errLines[$ei]))
+        }
+    } else {
+        [void]$sb.AppendLine("  (未检出 Lua 报错或异常行)")
+    }
+    [void]$sb.AppendLine("")
+
+    [void]$sb.AppendLine("--- [6] UE4SS.log 尾部 80 行 ---")
+    foreach ($tl in $tailLines) {
+        [void]$sb.AppendLine((Protect-LogPath $tl))
+    }
+
+    # Resolve output directory (Desktop by default, or DGEX_LOG_OUTDIR for tests)
+    $outDir = $LOG_OUTDIR
+    if ([string]::IsNullOrWhiteSpace($outDir)) {
+        try { $outDir = [Environment]::GetFolderPath('Desktop') } catch { $outDir = '' }
+    }
+    if ([string]::IsNullOrWhiteSpace($outDir) -or (-not (Test-Path $outDir))) {
+        $outDir = $BatDir
+    }
+    if (-not (Test-Path $outDir)) {
+        New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+    }
+
+    $safeVer = ($ver -replace '[^0-9A-Za-z._-]', '')
+    if ([string]::IsNullOrWhiteSpace($safeVer)) { $safeVer = 'unknown' }
+    $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
+    $zipPath = Join-Path $outDir ("DGEx_BugLog_v{0}_{1}.zip" -f $safeVer, $stamp)
+    if (Test-Path $zipPath) { Remove-Item -Path $zipPath -Force }
+
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    $included = New-Object System.Collections.Generic.List[string]
+    $z = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        Add-ZipEntryBytes -Zip $z -EntryName 'diag_summary.txt' -Bytes ($utf8NoBom.GetBytes($sb.ToString()))
+        [void]$included.Add('diag_summary.txt')
+
+        if ($ue4ssBytes -and $ue4ssBytes.Length -gt 0) {
+            Add-ZipEntryBytes -Zip $z -EntryName 'UE4SS.log' -Bytes $ue4ssBytes
+            [void]$included.Add('UE4SS.log')
+        }
+        if (Test-Path $telemetryCsv) {
+            try {
+                $csvBytes = Read-SharedFileBytes -Path $telemetryCsv -MaxBytes 4194304
+                Add-ZipEntryBytes -Zip $z -EntryName 'dgex_match_telemetry.csv' -Bytes $csvBytes
+                [void]$included.Add('dgex_match_telemetry.csv')
+            } catch {}
+        }
+        if (Test-Path $modsTxt) {
+            try {
+                $mtBytes = Read-SharedFileBytes -Path $modsTxt -MaxBytes 65536
+                Add-ZipEntryBytes -Zip $z -EntryName 'mods.txt' -Bytes $mtBytes
+                [void]$included.Add('mods.txt')
+            } catch {}
+        }
+        # Optional: include UE5 RaccoonGame.log if present (usually only written in non-shipping/logging runs)
+        if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA) -and [string]::IsNullOrWhiteSpace($OVERRIDE_DIR)) {
+            $ueLogDir = Join-Path $env:LOCALAPPDATA 'RaccoonGame\Saved\Logs'
+            if (Test-Path $ueLogDir) {
+                $ueLog = Get-ChildItem -Path $ueLogDir -Filter '*.log' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+                if ($ueLog -and $ueLog.Length -gt 0) {
+                    try {
+                        $ulBytes = Read-SharedFileBytes -Path $ueLog.FullName -MaxBytes 8388608
+                        Add-ZipEntryBytes -Zip $z -EntryName ("SavedLogs\{0}" -f $ueLog.Name) -Bytes $ulBytes
+                        [void]$included.Add("SavedLogs\$($ueLog.Name)")
+                    } catch {}
+                }
+            }
+        }
+    } finally {
+        $z.Dispose()
+    }
+
+    $zipKB = [Math]::Round((Get-Item $zipPath).Length / 1024.0, 1)
+    $clipOk = $false
+    if (-not $NO_EXPLORER) {
+        try {
+            Set-Clipboard -LiteralPath $zipPath -ErrorAction Stop
+            $clipOk = $true
+        } catch {}
+        try {
+            Start-Process 'explorer.exe' -ArgumentList ("/select,`"{0}`"" -f $zipPath) | Out-Null
+        } catch {}
+    }
+
+    Write-Host ""
+    Write-Host "============================================================" -ForegroundColor Green
+    Write-Host ("  诊断日志已打包完成！（仅 {0} KB）" -f $zipKB) -ForegroundColor Green
+    Write-Host "============================================================" -ForegroundColor Green
+    Write-Host ("  文件位置 : {0}" -f $zipPath) -ForegroundColor White
+    Write-Host ("  包含内容 : {0}" -f ($included -join ', ')) -ForegroundColor Cyan
+    Write-Host ("  快速体检 : v{0} (proto={1}) | 脚本={2} | 异常行={3} | 近24h崩溃={4}" -f $ver, $proto, $luaFiles.Count, $errLines.Count, $recentDmpCount) -ForegroundColor Cyan
+    if ($clipOk) {
+        Write-Host "  [极速发送] 已自动复制该压缩包到剪贴板，去 QQ/微信 聊天框直接按 Ctrl+V 即可发送！" -ForegroundColor Yellow
+    } else {
+        Write-Host "  [发送方法] 已打开桌面并选中该压缩包，直接拖进 QQ/微信 群发给房主即可！" -ForegroundColor Yellow
+    }
+}
+
 function Ensure-ModsTxtEnabled {
     param([string]$Win64Dir)
     $modsDir = Join-Path $Win64Dir 'ue4ss\Mods'
@@ -365,13 +682,20 @@ if ([string]::IsNullOrWhiteSpace($action)) {
         Write-Host "  [1] 安装 / 更新至最新版本（推荐）"
         Write-Host "  [2] 校验并强制重新拉取修复全部脚本与 mods.txt"
         Write-Host "  [3] 一键卸载 / 还原纯净原版（游戏大更新排查时使用）"
-        $pick = (Read-Host '请输入 1 / 2 / 3 后回车（默认 1）').Trim()
+        Write-Host "  [4] 收集本局诊断日志（打包到桌面并复制，报 Bug 直接发群里）"
+        $pick = (Read-Host '请输入 1 / 2 / 3 / 4 后回车（默认 1）').Trim()
         if ($pick -eq '2') { $action = 'repair' }
         elseif ($pick -eq '3') { $action = 'uninstall' }
+        elseif ($pick -eq '4') { $action = 'collectlog' }
         else { $action = 'install' }
     } else {
         $action = 'install'
     }
+}
+
+if ($action -eq 'collectlog' -or $action -eq 'logs' -or $action -eq 'log') {
+    Invoke-CollectLogs -Win64Dir $win64
+    exit 0
 }
 
 if ($action -eq 'uninstall') {
@@ -546,6 +870,7 @@ Write-Host "  G            ：暴怒吼叫 / 被扑脸时全员甩飞挣脱"
 Write-Host "  C            ：现场布设捕鼠夹"
 Write-Host "  V            ：原生 8 槽灭杀员表情轮盘（左键选动作，中心取消；兼容 X+1~8）"
 Write-Host "  F1           ：随时显示 / 隐藏键位速查卡"
+Write-Host "  排障反馈     ：如遇 Bug，随时双击本脚本输入 4 回车即可自动打包并复制日志压缩包" -ForegroundColor Yellow
 if ($gameProc -and [string]::IsNullOrWhiteSpace($OVERRIDE_DIR)) {
     Write-Host ""
     Write-Host "[提示] 游戏正在运行中：在主菜单按 Ctrl+R 即可热重载生效，或重启游戏。" -ForegroundColor Yellow
