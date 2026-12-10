@@ -28,7 +28,8 @@
 
 ## 2. PLAYTEST_RECOMMENDATIONS（仅保留最新 1–2 条）
 
-- **`dev` (`v1.3.5-beta`)** | 日期：`2026-12-10` | 协议：`proto=111` | 状态：**`待试玩`** | `master`：`v1.00`（未动）
+- **`master` / `dev` (`v1.3.5`)** | 日期：`2026-12-10` | 协议：`proto=111` | 状态：**`好友联机试玩中（待反馈）`**
+  - **发布状态**：已按人类明确指示推送至 Gitee `master`（`latest.json` + `dist/scripts_latest.zip`，224.2 KB，28 脚本，公网免登录回拉 SHA-256 校验通过）；好友双击 `一键安装更新灭杀员Mod.bat` 即可更新。
   - **相较 `v1.00` 主要改动**：包含 `v1.1.0–v1.3.3` 全部功能（防崩自检、M5 遥测 CSV、120ms 客机手感、狩猎感官与青色余波、等待期 1–4 战术视角、`C` 键布捕鼠夹、单/双 Boss 图 1vN、常规图特色适配、1v2/1v3 动态平衡）及 Match 1–2 真机修复（屏蔽灭杀员端“你是仅存的”、独立方向弧防 `DeAggro` 清除、拾取弯腰动画、关灯静步、原生 `V` 轮盘 8 槽中文适配 + 左键确认、大厅 `0 -> 4/5` 免存档直通单/双 Boss 图、`H/G` 改用原生 `OC_LaunchCharacter_Int` 联机击飞客机浣熊）。
   - **建议实测清单**：① `V` 轮盘左键点选全部 8 动作与中心取消；② `H` 踢击客机浣熊是否正常飞出；③ `C` 键布捕鼠夹、`Q` 拾取动画、`T` 关灯静步与青色追迹弧；④ 大厅 `0 -> 4/5` 直通 `Map_Hideout_02` 与 `Map_Hideout_1B` 体验单/双 Boss 流程。
   - **验证数据**：`verify_v135_wheel_and_kick.ps1` 3 轮独立双开 12/12 PASS（客机与房主端实测瞬时水平初速 `850 cm/s`）、独立 Codex Review 0 Blocker/High、0 Lua 异常、0 新增 `.dmp`。
@@ -74,7 +75,7 @@
 | `v1.3.2-beta` (`dev`) | `110` | 2026-12-10 | `config.mapFeatures` 单向双开门踹门、防隐藏驱动者假警报、门与火警联动 |
 | `v1.3.3-beta` (`dev`) | `110` | 2026-12-10 | `balance.lua` 1v2/1v3 动态平衡曲线与剩 1 自由浣熊尾盘收敛（后续调参冻结） |
 | `v1.3.4-beta` (`dev`) | `111` | 2026-12-10 | Match 1 实测 6 项修复 + `emotewheel.lua` 原生 `V` 轮盘 + `C` 键布夹 + 大厅 Boss 直通 |
-| `v1.3.5-beta` (`dev`) | `111` | 2026-12-10 | Match 2 实测修复：`V` 轮盘左键确认/死区取消 + `H/G` 原生 `OC_LaunchCharacter_Int` 客机击飞 |
+| `v1.3.5` (`master` / `dev`) | `111` | 2026-12-10 | Match 2 修复：`V` 轮盘左键确认/死区取消 + `H/G` 原生 `OC_LaunchCharacter_Int` 客机击飞（已推好友试玩） |
 
 ---
 
@@ -95,3 +96,4 @@
 | `2026-12-10 17:15` | `PASS` | `v1.3.4` (`proto=111`) Match 1 实测 6 项修复 + 原生 `V` 轮盘 + 大厅 Boss 直通，Codex Review 后 27/27 PASS，推 `dev` (`v1.3.4-beta`) |
 | `2026-12-10 18:25` | `PASS` | `v1.3.5` (`proto=111`) 修复 `V` 轮盘左键确认与 `H/G` `OC_LaunchCharacter_Int` 客机击飞，Codex Review 后 3 轮 12/12 PASS，推 `dev` (`v1.3.5-beta`) |
 | `2026-12-10 21:05` | `CHORE` | 文档瘦身与治理加固：归档 `ITERATION_LOG` (`v0.69–v1.3.3`) 与 `V110` 台账、瘦身 `HANDOFF` / `BACKLOG`、锁定 Playbook 第 2 节、启用人工试玩闸门（`PAUSED_FOR_PLAYTEST`）与债务轮队列 |
+| `2026-12-10 21:45` | `RELEASE` | 经人类明确批准将 `v1.3.5` (`proto=111`, 28 脚本) 发布至 Gitee `master`（`dist/scripts_latest.zip` + `latest.json`）供好友联机试玩，安装器 5/5 沙盒与公网免登录 SHA-256 回拉校验通过 |

@@ -162,7 +162,7 @@ function Test-AllScriptsPresent {
     $scriptsDir = Join-Path $Win64Dir 'ue4ss\Mods\DGExterminatorPlay\Scripts'
     if (-not (Test-Path $scriptsDir)) { return $false }
     $count = (Get-ChildItem -Path $scriptsDir -Filter '*.lua' -ErrorAction SilentlyContinue).Count
-    if ($count -lt 17) { return $false }
+    if ($count -lt 28) { return $false }
     foreach ($reqFile in @('main.lua', 'config.lua', 'puppet.lua', 'client.lua', 'netbridge.lua')) {
         if (-not (Test-Path (Join-Path $scriptsDir $reqFile))) { return $false }
     }
@@ -534,16 +534,17 @@ Write-Host "============================================================" -Foreg
 Write-Host ("  全部就绪！当前已安装版本: DGExterminatorPlay v{0}" -f $(if ($finalVer) { $finalVer } else { '未知' })) -ForegroundColor Green
 Write-Host "============================================================" -ForegroundColor Green
 Write-Host "【房主开局选模式】" -ForegroundColor Cyan
-Write-Host "  0            ：大厅/局内随时打开玩法菜单（1=随机1vN / 2=指定灭杀员 / 3=原版合作）"
-Write-Host "  空格         ：灭杀员开局等待期电影运镜切换机位（货车下车后自动接管）"
+Write-Host "  0            ：大厅/局内打开玩法菜单（1=随机1vN / 2=指定 / 3=原版 / 4=单Boss / 5=双Boss）"
+Write-Host "  1~4 / 空格   ：等待期切换巡礼/铁笼/地洞/落客点视角（货车驶入自动追焦，下车自动接管）"
 Write-Host "【变身灭杀员后的按键（随时按 F1 显示/隐藏键位卡）】" -ForegroundColor Cyan
 Write-Host "  鼠标左键 / I ：抓捕 / 攻击（扛着浣熊靠近铁笼自动/按左键、I、Q 一键入笼）"
-Write-Host "  H            ：二连踢（踢浣熊 / 踢道具 / 踹门）"
+Write-Host "  H            ：二连踢（联机踢飞浣熊 / 踢道具 / 踹门）"
 Write-Host "  Q            ：捡起附近物品"
 Write-Host "  Y            ：向前投掷物品"
-Write-Host "  T            ：开关手电筒"
-Write-Host "  G            ：暴怒吼叫 / 被扑脸时挣脱"
-Write-Host "  X 再按 1~8   ：嘲讽 / 互动动作"
+Write-Host "  T            ：开关手电筒（开灯侦测光锥 / 关灯潜行静步）"
+Write-Host "  G            ：暴怒吼叫 / 被扑脸时全员甩飞挣脱"
+Write-Host "  C            ：现场布设捕鼠夹"
+Write-Host "  V            ：原生 8 槽灭杀员表情轮盘（左键选动作，中心取消；兼容 X+1~8）"
 Write-Host "  F1           ：随时显示 / 隐藏键位速查卡"
 if ($gameProc -and [string]::IsNullOrWhiteSpace($OVERRIDE_DIR)) {
     Write-Host ""

@@ -2,7 +2,7 @@
 
 > **维护规则**：本文档只记录**当前状态、架构、引擎事实、红线与命令**，不堆叠版本流水账（历史记录见 `tests/ITERATION_LOG.md` 及 `tests/archive/ITERATION_LOG_v069_v133.md`）。  
 > **最后更新**：2026-12-10  
-> **正式发布基线（`master`）**：`v1.00`（`protocolVersion=100`，Tag/Release `v1.00` + 本地 `GoldMaster` 冷备，未动）  
+> **正式发布基线（`master`）**：`v1.3.5`（`protocolVersion=111`，`latest.json` 与 `dist/scripts_latest.zip` 已按人类确认上线供好友联机试玩；历史 `v1.00` 保留于 `release/v1.00` 与本地 `GoldMaster` 冷备）  
 > **当前研发主干（`dev`）**：`v1.3.5`（Tag `v1.3.5-beta`，`protocolVersion=111`，28 个 Lua 脚本；PC1 本机 Steam 目录已同步至 `v1.3.5`）
 
 ---

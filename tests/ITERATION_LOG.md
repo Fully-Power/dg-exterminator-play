@@ -43,3 +43,4 @@
 - 改动：`Scripts/{config,emotewheel,main,dualtest,skills}.lua`，`tests/{DualAutoQA/Scripts/main.lua,verify_v135_wheel_and_kick.ps1}`；新增开关 `nativeEmoteWheelLeftClick = true`、`skills.useReplicatedKickLaunch = true`、`skills.kickStunSec = 0.0`（待人类确认后再决定是否启用眩晕）。
 - 审查与验证：独立 Codex `-Mode Review` 无 Blocker/High；`verify_v135_wheel_and_kick.ps1` 3 轮独立双开 12/12 PASS（主/客机 `V` 轮盘左键选空槽 5 与死区取消、0 误挥，`OC_LaunchCharacter_Int` 在客机与房主端实测瞬时水平初速均达 `850 cm/s`，0 Lua 异常，0 新增 `.dmp`）；推送 `dev` (`v1.3.5-beta`)。
 - 证据：`tests/evidence/v1.3.5/v135_wheel_and_kick_20261210_182206/REPORT.md`
+- 好友发布（2026-12-10 21:45）：经人类明确确认，通过 `publish_gitee.ps1` 将 `v1.3.5`（28 脚本，224.2 KB，`SHA-256=E453E20D...051EA8`）发布至 `master`（`dist/scripts_latest.zip` + `latest.json`），安装器 5/5 沙盒通过且公网免登录回拉校验一致。

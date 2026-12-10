@@ -31,8 +31,8 @@ Write-Host "==== DGExterminatorPlay v$Version Verify & Deploy$modeTag ====" -For
 
 # 2. Static check: Lua lexical block/bracket balance + forbidden API scan
 $luaFiles = Get-ChildItem -Path $SrcScripts -Filter '*.lua' | Sort-Object Name
-if ($luaFiles.Count -lt 17) {
-    Write-Warning "Expected at least 17 .lua scripts, found $($luaFiles.Count)"
+if ($luaFiles.Count -lt 28) {
+    Write-Warning "Expected at least 28 .lua scripts, found $($luaFiles.Count)"
 }
 
 $forbiddenPatterns = @(
@@ -266,18 +266,19 @@ if (-not $ScriptsOnly) {
 
 【开局玩法选择（房主操作）】
 - 大厅打开任务板选地图（或选完关板后）：顶部自动弹出玩法条，按 1=随机1vN / 2=指定灭杀员 / 3=原版合作
-- 大厅任意时刻 / 进图未开打前：按 0 随时打开/切换玩法菜单（跨局自动沿用，重试/换图无需重选）
-- 开局等待期（延迟到达地图）：准灭杀员自动进入全地图有效区域电影运镜巡礼（自动连播，按 空格 切镜头），警报触发切入场追焦，下车自动接管
-- 支持地图：13 张常规正式地图全支持（Boss 关 Map_Hideout_02 / Map_Hideout_1B 自动回退原版合作）
+- 大厅任意时刻 / 进图未开打前：按 0 随时打开玩法菜单（含 4=单Boss图 Map_Hideout_02 / 5=双Boss图 Map_Hideout_1B 免存档直通）
+- 开局等待期（延迟到达地图）：按 1=巡礼/暂停 / 2=铁笼 / 3=地洞 / 4=落客点 / 空格=切机位，警报触发自动切入场追焦
+- 支持地图：13 张常规正式图 + 单/双 Boss 图（1v2/1v3 含动态人数平衡曲线与对局战报）
 
 【变身灭杀员后的按键（随时按 F1 显示/隐藏键位卡）】
 - 鼠标左键 / I ：抓捕 / 攻击（扛着浣熊靠近铁笼自动/按左键、I、Q 一键入笼）
-- H            ：二连踢（踹门 / 踢浣熊 / 踢物品）
-- Q            ：捡起附近物品
+- H            ：二连踢（踹门 / 联机踢飞浣熊 / 踢物品）
+- Q            ：捡起附近物品（含弯腰动画）
 - Y            ：向前投掷物品
-- T            ：开关手电筒
-- G            ：暴怒吼叫 / 被扑脸时挣脱
-- X 再按 1~8   ：嘲讽 / 互动动作
+- T            ：开关手电筒（开灯前锥侦测；关灯潜行静步+听觉增强）
+- G            ：暴怒吼叫 / 被扑脸时全员甩飞挣脱
+- C            ：现场布设捕鼠夹（冷却 18s，最多 3 枚 / 1v3 最多 4 枚）
+- V            ：打开原生 8 槽灭杀员表情轮盘（鼠标左键确认，中心取消；兼容旧 X+1~8）
 - F1           ：打开 / 关闭按键提示卡
 "@
 
