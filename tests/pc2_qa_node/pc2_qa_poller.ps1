@@ -46,12 +46,19 @@ function Get-RemoteTestBranches {
     $branches = Invoke-RestMethod -Uri $uri -Method Get -TimeoutSec 20
     $list = @()
     foreach ($b in $branches) {
-        if ($b.name -match '^v([0-9]+)\.([0-9]+)(?:\.([0-9]+))?-(test|rc)$') {
+        if ($b.name -eq 'dev') {
+            # Unified development trunk is ALWAYS highest priority target!
+            $list += [PSCustomObject]@{
+                Name     = 'dev'
+                Sha      = $b.commit.sha
+                ShortSha = $b.commit.sha.Substring(0, 8)
+                SortKey  = 999999999
+            }
+        } elseif ($b.name -match '^v([0-9]+)\.([0-9]+)(?:\.([0-9]+))?-(test|rc)$') {
             $maj = [int]$Matches[1]
             $minRaw = $Matches[2]
             $patRaw = $Matches[3]
             if ([string]::IsNullOrEmpty($patRaw) -and $minRaw.StartsWith('0')) {
-                # Legacy 2-part zero-padded version like v1.01, v1.02, v1.03 -> 1.0.3 (older than 1.1.0!)
                 $min = 0
                 $pat = [int]$minRaw
             } else {
