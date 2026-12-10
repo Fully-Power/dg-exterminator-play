@@ -1,10 +1,10 @@
 {
-    "version":  "1.00",
-    "updatedAt":  "2026-12-10 00:19:51",
-    "changelog":  "v1.00 Official Release: Frozen gold master based on verified v0.91 (13/13 maps, 47-shot cinematic flythrough, 1v1-1v3 loop, mid-match AI fallback, updated 17-script installer)",
+    "version":  "1.3.5",
+    "updatedAt":  "2026-12-10 21:44:52",
+    "changelog":  "v1.3.5 (proto=111): 1) 新增防崩自检、对局遥测战报、120ms客机手感优化与1v2/1v3多人动态平衡; 2) 新增狩猎感官(手电光锥/关灯静步与听觉增强/独立青红橙白方向弧)、等待期1-4战术视角、C键现场布设捕鼠夹; 3) 支持单/双Boss图1vN与大厅0菜单4/5免存档直通，补齐常规图门与警报适配; 4) 新增原生V表情轮盘(8槽中文+左键确认)、恢复拾取弯腰动画、屏蔽灭杀员端仅存提示、修复H/G联机踢飞客机浣熊。",
     "scriptsPath":  "dist/scripts_latest.zip",
-    "scriptsSha256":  "FB4B89DBED5954C35553104E97FFF5683D70CF3749CF4FDB5839AE36D7E36B94",
-    "scriptsSizeBytes":  175540,
+    "scriptsSha256":  "E453E20D164FCCA096D91F1B4A8FBEF83E5A6619822FBB6208466A442D051EA8",
+    "scriptsSizeBytes":  229611,
     "baseMode":  "chunks",
     "baseUrl":  "",
     "baseParts":  [
