@@ -757,3 +757,34 @@
     - `9Z_SteamDirUntouched` **PASS**（本机 Steam 目录前后快照精确一致）
   - **视觉审阅**：肉眼审阅 `shot_v131_host_john_takeover.png`（房主接管 John 双靴稳踩地面、手电点亮）、`shot_v131_client_joe_relay.png`（客机接力切换至持钉耙 Joe、近旁跪地眩晕金星 John 同框且双靴稳踩木地板）、`shot_v131_host_joe_relay.png`（房主切 Joe 后仓内手电正常、零陷地）及黄金烟雾 `shot_01_takeover_camcap.png`（`sinkCm=-2.2cm / ArmLen=400.0`），均无穿模、陷地或悬空故障。
 - **推送分支与 Tag**：研发主干 `dev` / 自动 Tag `v1.3.1-beta`（`master` 保持 `v1.00` 正式版未动，本机 Steam 目录零修改）。
+
+
+---
+
+## v1.3.2（T08：常规图特色机制深度适配巡检 + PC2 工具链 P1 修复 — 2026-12-10）
+- **主题**：针对 M2 13 张常规地图的特殊门、传感器、监控摄像头、警犬及火警开关开展 FModel 蓝图深度巡检与全开关可控升级（协议号保持 `protocolVersion=110` 不变），同步修复 PC2 3090 测试台反馈的两项 `pc2_qa_poller.ps1` P1 工具链缺陷；全流程经 Codex CLI 编码、Antigravity 审计与单次双开跨 5 图 6 轮实机回归验收封存至 `dev`（Tag `v1.3.2-beta`）。
+- **FModel 根因与方案依据**：
+  1. **`BP_OneWayDoor_C` / `BP_OneWayDoor_DoubleDoor_C` 踹门漏接**：FModel `BP_OneWayDoor.cpp:L228-235, L404-441` 与 `BP_OneWayDoor_DoubleDoor.cpp:L1-173` 证实两者继承自 `BP_InteractableActor_C` 而非 `BP_Door_C`，故此前 `Scripts/skills.lua` `SWING_DOOR_CLASSES` 漏掉两类特殊单向门；且 `IsRequestorOnOpenSide` 显式放行非 `i_Raccoon_C` 角色。
+  2. **隐藏 `driverPawn` 误触陷阱与动物假警报**：FModel `BP_Trap_SecurityCamera.cpp:L1091, L1148-1157` 扫描 `[0x2 Pawn, 0x6 Vehicle]` 并检测 `!GetIsHiding_Int` 的 `i_Raccoon_C`；`BP_Trap_MotionSensor.cpp:L383, L901-911` 扫描 `[0x2 Pawn, 0x6 Vehicle, 0x3 Visibility]` 并检测 `!i_Human_C && VSize(Velocity) > 100`；`BP_MinorAI_Dog.cpp:L126` / `BP_HumanAIController.cpp:L9146` 传第 10 蓝图参数 `MinorAITarget`。由于 `driverPawn.CapsuleComponent` 需保持 `ObjectType=6 (ECC_Vehicle)` 与行走碰撞以避开近战自伤，改在 `alerts.lua` 对监控自瞄周期清零并对仅因 `driverPawn` 触发的监控/红外/动物警报精确拦截（850cm 内存在非驱动真实浣熊时绝不误拦）。
+  3. **原生遗漏 `GetController()` 的大门与火警警报修复**：FModel `BP_SecurityWingDoors.cpp:L78` 与 `BP_BarnDoors.cpp:L80` 存在原版蓝图漏调 `GetController()` 的 Bug（`Cast<IBPI_HumanAIController_C*>(Exterminator)` 恒失败），导致打开安保区大门（`Map_Office_02`）与谷仓大门（`Map_Farm_01`）从不通知灭杀员；`BP_FireAlarmSwitch.cpp:L99`（`Map_School_02`）仅发 `2000cm` 通用噪音。现均在 `alerts.lua` 挂接并支持主客双端专用中文来源提示。
+- **改动文件**：
+  - `Scripts/config.lua`：`version="1.3.1" -> "1.3.2"`（`protocolVersion=110`），新增 `config.mapFeatures` 5 项配置（`enabled`、`oneWayDoubleDoorKick`、`preventDriverTrapFalseAlarms`、`coopDoorAndFireAlarmAlerts`、`clearSecurityCamSelfTrackSec=0.15`）。
+  - `Scripts/skills.lua`：新增 `SPECIAL_ONEWAY_DOOR_CLASSES`，在 `kickDoorsNear` 复用距离/锥角判定调用 `MeleeBreakOpen_Int(nil)`（兜底 `Server_GenericToollessInteraction(nil)`）破除单向特殊门且不误计浣熊任务进度。
+  - `Scripts/alerts.lua`：扩展 `registerOnce` 转发至第 11 参数 `a11`（`MinorAITarget`），新增 `suppressDriverTrapFalseAlarm`、每 `0.15s` 监控摄像头自瞄清零巡检、`BP_SecurityWingDoors_C` / `BP_BarnDoors_C` / `BP_FireAlarmSwitch_C` 挂接与按开关/门每局防抖（含客机 `actorParam` 来源识别）。
+  - `tests/pc2_qa_node/pc2_qa_poller.ps1`：修复 PC2 报告的 `.ps1` 路径重写剥离 UTF-8 BOM 导致中文 PowerShell 5.1 解析失败（改写 `.ps1` 保留 BOM）及 `${qaBranch}?` 变量吞问号 Bug。
+  - `tests/verify_v132_map_features.ps1`（新建）与 `tests/DualAutoQA/Scripts/main.lua`（新增 `V132_TRAVEL`、`V132_PLACE_SPECIAL_DOOR`、`V132_SPECIAL_DOOR_STATE`、`V132_TEST_DOG_ALERT`、`V132_TEST_SECURITY_WING_DOOR`、`V132_TEST_MOTION_SENSOR`、`V132_TEST_FIREALARM`、`V132_TEST_SECURITY_CAM`、`V132_TEST_BARN_DOOR`）。
+- **实机验证证据（ALL PASS，`HostLuaErr=0 / ClientLuaErr=0 / DMP=0`，Steam 目录零触碰）**：
+  - **静态校验**：`autopilot_exec.ps1 -Op guard -Action verify-only` **26/26 脚本 `[OK]`**（UTF-8 无 BOM、0 违禁 API、`proto=110`）。
+  - **T08 `verify_v132_map_features.ps1` 全量报告**（`tests\evidence\v1.3.2\v132_map_features_20261210_150101\REPORT.md`）：**10/10 100% ALL PASS**（单次双开跨 5 张地图 6 轮测试 + 黄金烟雾）：
+    - `0_StaticAndMirrorSync` **PASS**（26 脚本校验及 DualTest 四镜像 SHA-256 同步）
+    - `1A_R1_Hideout01_Host_DoubleDoor_Dog` **PASS**（`kick=1, BP_OneWayDoor_DoubleDoor_C act=1, dogSup=1, dogFalse=0, dogReal=1`）
+    - `1B_R2_Hideout01_Client_DoubleDoor_Dog` **PASS**（`RETRY_MISSION` 客机破双扇单向门 `kickDelta=1, act=1, dogSup=1`）
+    - `1C_R3_Office02_WingDoor_MotionSensor` **PASS**（`BP_SecurityWingDoors_OneDoor_C total=3 scaled=3, wingAlert=1, msSup=1, msFalse=0, msReal=1`）
+    - `1D_R4_School02_Client_FireAlarm` **PASS**（`tripped=true, hT2=1, cLocalT2=1` 客机收到 `【声源】火警警报拉响`）
+    - `1E_R5_Office01B_SecurityCam` **PASS**（`prog=0.00, trk=false, trkNil=true, camSup=1, camFalse=0, camReal=1`）
+    - `1F_R6_Farm01_BarnDoors` **PASS**（`BP_BarnDoors_C` `barnAlert=1`）
+    - `2_ProbeHealth_Version_Shots` **PASS**（`HostLuaErr=0 / ClientLuaErr=0 / DMP=0 / verOk=True / shots=True/True/True`）
+    - `3_1_GoldenSmoke` **PASS**（`-NoGameSync` `Map_Farm_01` 14/14 核心场景 + 双端 `CompatCheck`，`v132_map_features_g1_core14_20261210_150322`）
+    - `9Z_SteamDirUntouched` **PASS**（本机 Steam 目录前后快照精确一致）
+  - **视觉审阅**：肉眼审阅 `shot_v132_host_doubledoor.png`、`shot_v132_client_doubledoor.png`、`shot_v132_host_office02.png` 与黄金烟雾 `shot_01_takeover_camcap.png`（`sinkCm=-2.1cm / ArmLen=400.0`），`BP_OneWayDoor_DoubleDoor_C` 已完全敞开，双靴稳踩地面、手电光束正常，零穿模/陷地/悬空。
+- **推送分支与 Tag**：研发主干 `dev` / 自动 Tag `v1.3.2-beta`（`master` 保持 `v1.00` 正式版未动，本机 Steam 目录零修改）。

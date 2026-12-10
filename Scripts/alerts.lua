@@ -52,6 +52,9 @@ local A = {
     lastClientRenderClock = -100.0,
     selfActionSuppressUntil = 0.0,
     pendingClears = {}, -- pingType -> { pc, clearAt }
+    triggeredDoors = {},
+    triggeredSwitches = {},
+    lastCamGuardClock = -100.0,
     lastPingLabelByType = {}, -- pingType -> 最新期望文案
     rewrittenPingActors = {}, -- actorFullName -> 已写入文案（日志去重）
     savedIndicatorColor = nil,
@@ -97,6 +100,72 @@ local function dist3D(a, b)
     if not a or not b then return 1e12 end
     local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
     return math.sqrt(dx * dx + dy * dy + dz * dz)
+end
+
+local function liveActorName(actor)
+    local name = fullNameOf(actor)
+    if not name or name:find("Default__", 1, true) then return nil end
+    local destroying = false
+    pcall(function() destroying = (actor:IsActorBeingDestroyed() == true) end)
+    if not destroying then return name end
+end
+
+local function hasNonDriverRaccoonNear(loc, radiusCm)
+    local ok, list = pcall(FindAllOf, "BP_Raccoon_C")
+    if not ok then return true end -- 无法核实附近目标时保留警报。
+    for _, r in pairs(list or {}) do
+        local name = liveActorName(r)
+        if name and name ~= A.driverName and dist3D(getActorLoc(r), loc) <= radiusCm then
+            return true
+        end
+    end
+    return false
+end
+
+local function tracksDriver(cam)
+    if not A.driverName or not liveActorName(cam) then return false end
+    local ok, tracked = pcall(function() return cam.TrackedRaccoon end)
+    return ok and fullNameOf(tracked) == A.driverName
+end
+
+local function clearSecurityCamTracking(cam)
+    pcall(function() cam.TrackedRaccoon = nil end)
+    pcall(function() cam.IsTracking = false end)
+    pcall(function() cam.DetectionProgress = 0.0 end)
+end
+
+local function alarmTriggered(trap)
+    local ok, triggered = pcall(function() return trap.AlarmHasTriggered == true end)
+    return ok and triggered
+end
+
+local function suppressDriverTrapFalseAlarm(loc)
+    local mf = config.mapFeatures or {}
+    if mf.enabled == false or mf.preventDriverTrapFalseAlarms == false or not A.driverName then
+        return false
+    end
+    if hasNonDriverRaccoonNear(loc, 850.0) then return false end
+
+    local okCams, cameras = pcall(FindAllOf, "BP_Trap_SecurityCamera_C")
+    for _, cam in pairs(okCams and cameras or {}) do
+        if tracksDriver(cam) and (dist3D(getActorLoc(cam), loc) <= 850.0 or alarmTriggered(cam)) then
+            clearSecurityCamTracking(cam)
+            pcall(function() cam:ResetAlarm() end)
+            return true, "SecurityCamera"
+        end
+    end
+
+    local exLoc = getActorLoc(A.exterm) or getActorLoc(A.driverPawn)
+    if dist3D(exLoc, loc) <= 550.0 then
+        local okSensors, sensors = pcall(FindAllOf, "BP_Trap_MotionSensor_C")
+        for _, sen in pairs(okSensors and sensors or {}) do
+            if liveActorName(sen) and alarmTriggered(sen) and dist3D(getActorLoc(sen), loc) <= 650.0 then
+                pcall(function() sen:ResetAlarm() end)
+                return true, "MotionSensor"
+            end
+        end
+    end
+    return false
 end
 
 local function formatFloorAndDist(origin, target)
@@ -433,7 +502,7 @@ local function emitHostAlert(tier, rawLoc, labelText, opts)
         -- 远程客机是灭杀员：通过原生 OwningClient RPC 单播到客机（Only_Local_Client=true 作为 Mod 警报标记）
         -- 客机 Hook OC_ExecutePingAtLocation 解码后自动渲染红/橙/白 360° 方向弧与楼层距离提示
         pcall(function()
-            A.driverPC:OC_ExecutePingAtLocation(true, sendLoc, pingType, true, false, nil, subFlag, showArrow)
+            A.driverPC:OC_ExecutePingAtLocation(true, sendLoc, pingType, true, false, opts.sourceActor, subFlag, showArrow)
         end)
         if clearAfter > 0.0 then
             scheduleClearPing(A.driverPC, pingType, clearAfter)
@@ -478,18 +547,34 @@ local function onForceExtermToLoc(selfParam, locParam, skipSoundParam)
         if not isOurExtermController(ctrl) then return end
         local loc = copyVec(locParam and locParam:get() or nil)
         if not loc then return end
+        local sup, srcTag = suppressDriverTrapFalseAlarm(loc)
+        if sup then
+            util.log("[Alerts][T8] 拦截隐藏驱动体自触发警报 (%s) loc=(%.0f,%.0f,%.0f)",
+                tostring(srcTag), loc.X, loc.Y, loc.Z)
+            return
+        end
         local srcLabel, isElectronic = classifyStrongSource(loc)
         emitHostAlert(1, loc, srcLabel, { isElectronic = isElectronic, isAudio = false })
     end)
 end
 
-local function onForceExtermIfNearby(selfParam, locParam, guarParam, maxParam, instParam, ignParam, tagsParam, asleepParam, isMinorParam)
+local function onForceExtermIfNearby(selfParam, locParam, guarParam, maxParam, instParam, ignParam, tagsParam,
+    asleepParam, isMinorParam, minorRespParam, minorTargetParam)
     pcall(function()
         if not A.hostActive then return end
         local ctrl = selfParam and selfParam:get() or nil
         if not isOurExtermController(ctrl) then return end
         local loc = copyVec(locParam and locParam:get() or nil)
         if not loc then return end
+        local mf = config.mapFeatures or {}
+        if mf.enabled ~= false and mf.preventDriverTrapFalseAlarms ~= false and A.driverName then
+            local minorTarget = nil
+            pcall(function() minorTarget = minorTargetParam and minorTargetParam:get() end)
+            if fullNameOf(minorTarget) == A.driverName and not hasNonDriverRaccoonNear(loc, 850.0) then
+                util.log("[Alerts][T8] 拦截动物对隐藏驱动体误示警")
+                return
+            end
+        end
         local exLoc = getActorLoc(A.exterm) or getActorLoc(A.driverPawn)
         local maxD = 5000.0
         pcall(function()
@@ -552,6 +637,51 @@ local function onHidingRaccoonMoved(selfParam, actorParam)
     end)
 end
 
+local function coopMapAlertsEnabled()
+    local mf = config.mapFeatures or {}
+    return A.hostActive and mf.enabled ~= false and mf.coopDoorAndFireAlarmAlerts ~= false
+end
+
+local function onCoopDoorActivated(selfParam, label)
+    pcall(function()
+        if not coopMapAlertsEnabled() then return end
+        local door = selfParam and selfParam:get()
+        local df = liveActorName(door)
+        if not df or A.triggeredDoors[df] then return end
+        local loc = getActorLoc(door)
+        if not loc then return end
+        A.triggeredDoors[df] = true
+        emitHostAlert(1, loc, label, { isElectronic = false, isAudio = false, sourceActor = door })
+    end)
+end
+
+local function onSecurityWingDoorActivated(selfParam)
+    onCoopDoorActivated(selfParam, "安保区大门被打开")
+end
+
+local function onBarnDoorActivated(selfParam)
+    onCoopDoorActivated(selfParam, "谷仓大门被打开")
+end
+
+local function emitFireAlarm(sw, loc)
+    local sf = liveActorName(sw)
+    if not sf or not loc then return end
+    local now = os.clock()
+    local last = A.triggeredSwitches[sf]
+    if last and now - last < 2.0 then return end
+    if emitHostAlert(2, loc, "火警警报拉响", { isAudio = true, isMinorAI = false, sourceActor = sw }) then
+        A.triggeredSwitches[sf] = now
+    end
+end
+
+local function onFireAlarmActivated(selfParam)
+    pcall(function()
+        if not coopMapAlertsEnabled() then return end
+        local sw = selfParam and selfParam:get()
+        emitFireAlarm(sw, getActorLoc(sw))
+    end)
+end
+
 local function onReportNoiseEvent(ctxParam, worldCtxParam, locParam, loudParam, instParam, maxRangeParam, tagParam)
     pcall(function()
         if not A.hostActive then return end
@@ -590,7 +720,10 @@ local function onReportNoiseEvent(ctxParam, worldCtxParam, locParam, loudParam, 
 
         local label = "异常声响"
         local ic = isValidObj(inst) and (classNameOf(inst) or "") or ""
-        if ic:find("Mousetrap", 1, true) then
+        if coopMapAlertsEnabled() and ic:find("FireAlarm", 1, true) then
+            emitFireAlarm(inst, loc)
+            return
+        elseif ic:find("Mousetrap", 1, true) then
             label = "捕鼠夹触发"
         elseif ic:find("Landmine", 1, true) then
             label = "地雷引爆"
@@ -663,12 +796,30 @@ local function onClientPingReceived(pcParam, onlyLocalParam, locParam, pingTypeP
         if (now - (A.lastClientRenderClock or -100.0)) < 0.25 then return end
         A.lastClientRenderClock = now
 
+        local label = nil
+        local mf = config.mapFeatures or {}
+        if mf.enabled ~= false and mf.coopDoorAndFireAlarmAlerts ~= false then
+            -- 用既有 RPC 的 Actor 参数识别来源，标点仍使用传入坐标。
+            local source = nil
+            pcall(function() source = actorParam and actorParam:get() end)
+            local sourceClass = classNameOf(source) or ""
+            if pingType == PING_TYPE_ALARM_STRONG then
+                if sourceClass == "BP_SecurityWingDoors_C" then
+                    label = "安保区大门被打开"
+                elseif sourceClass == "BP_BarnDoors_C" or sourceClass == "BP_OneWayDoor_BarnDoor_C" then
+                    label = "谷仓大门被打开"
+                end
+            elseif pingType == PING_TYPE_SOUND_BLUR and sourceClass:find("FireAlarm", 1, true) then
+                label = "火警警报拉响"
+            end
+        end
+
         if pingType == PING_TYPE_CAGE_ALARM then
             renderLocalAlert(loc, 1, "铁笼正在被撬锁！")
         elseif pingType == PING_TYPE_ALARM_STRONG then
-            renderLocalAlert(loc, 1, subFlag and "摄像头/红外警报" or "核心机关/大门被触发")
+            renderLocalAlert(loc, 1, label or (subFlag and "摄像头/红外警报" or "核心机关/大门被触发"))
         elseif pingType == PING_TYPE_SOUND_BLUR then
-            renderLocalAlert(loc, 2, subFlag and "警犬/动物惊叫" or "附近强烈声响")
+            renderLocalAlert(loc, 2, label or (subFlag and "警犬/动物惊叫" or "附近强烈声响"))
         elseif pingType == PING_TYPE_RUSTLE_SILENT then
             renderLocalAlert(loc, 3, "躲藏点沙沙声")
         end
@@ -682,10 +833,10 @@ local function registerOnce(key, funcPath, dispatcherKey)
     if _G.DGEX_ALERTS_HOOKED[key] then return true end
     if type(RegisterHook) ~= "function" then return false end
     local ok, err = pcall(function()
-        RegisterHook(funcPath, function(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10)
+        RegisterHook(funcPath, function(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11)
             if _G.DGEX_MAP_LOADING then return end
             local d = _G.DGEX_ALERTS_DISPATCH and _G.DGEX_ALERTS_DISPATCH[dispatcherKey]
-            if d then d(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10) end
+            if d then d(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11) end
         end)
     end)
     if ok then
@@ -701,17 +852,28 @@ function M.ensureHostHooks()
     _G.DGEX_ALERTS_DISPATCH = _G.DGEX_ALERTS_DISPATCH or {}
     _G.DGEX_ALERTS_DISPATCH.cageAlarm = onCageAlarmForce
     _G.DGEX_ALERTS_DISPATCH.forceLoc = onForceExtermToLoc
-    _G.DGEX_ALERTS_DISPATCH.forceNearby = onForceExtermIfNearby
+    _G.DGEX_ALERTS_DISPATCH.forceNearbyWithTarget = onForceExtermIfNearby
     _G.DGEX_ALERTS_DISPATCH.forceSound = onForceSoundHear
     _G.DGEX_ALERTS_DISPATCH.hidingMoved = onHidingRaccoonMoved
     _G.DGEX_ALERTS_DISPATCH.reportNoise = onReportNoiseEvent
+    _G.DGEX_ALERTS_DISPATCH.securityWingDoor = onSecurityWingDoorActivated
+    _G.DGEX_ALERTS_DISPATCH.barnDoor = onBarnDoorActivated
+    _G.DGEX_ALERTS_DISPATCH.fireAlarmSwitch = onFireAlarmActivated
 
     registerOnce("CageAlarmForce", "/Game/BP/AI/BP_HumanAIController.BP_HumanAIController_C:CageAlarmForceToLocation_Int", "cageAlarm")
     registerOnce("ForceExtermLoc", "/Game/BP/AI/BP_HumanAIController.BP_HumanAIController_C:ForceExterminatorToLocation_Int", "forceLoc")
-    registerOnce("ForceExtermNearby", "/Game/BP/AI/BP_HumanAIController.BP_HumanAIController_C:ForceExterminatorToLocationIfNearby_Int", "forceNearby")
+    -- 热重载自旧版时，原回调仅转发到 a10。成功换挂后停用旧分发。
+    local nearbyHooked = registerOnce("ForceExtermNearbyWithTarget", "/Game/BP/AI/BP_HumanAIController.BP_HumanAIController_C:ForceExterminatorToLocationIfNearby_Int", "forceNearbyWithTarget")
+    _G.DGEX_ALERTS_DISPATCH.forceNearby = nil
+    if not nearbyHooked and _G.DGEX_ALERTS_HOOKED.ForceExtermNearby then
+        _G.DGEX_ALERTS_DISPATCH.forceNearby = onForceExtermIfNearby
+    end
     registerOnce("ForceSoundHear", "/Game/BP/AI/BP_HumanAIController.BP_HumanAIController_C:ForceSoundHearAtLocation_Int", "forceSound")
     registerOnce("HidingMoved", "/Game/BP/AI/BP_HumanAIController.BP_HumanAIController_C:AI_HidingRaccoonMoved_Int", "hidingMoved")
     registerOnce("ReportNoiseEvent", "/Script/AIModule.AISense_Hearing:ReportNoiseEvent", "reportNoise")
+    registerOnce("SecurityWingDoor", "/Game/BP/Gameplay/Interactible/BP_SecurityWingDoors.BP_SecurityWingDoors_C:Server_ActivateInteraction", "securityWingDoor")
+    registerOnce("BarnDoor", "/Game/BP/Gameplay/Interactible/BP_BarnDoors.BP_BarnDoors_C:Server_ActivateInteraction", "barnDoor")
+    registerOnce("FireAlarmSwitch", "/Game/BP/Gameplay/Interactible/InteractibleMesh/BP_FireAlarmSwitch.BP_FireAlarmSwitch_C:HandleServerActivated", "fireAlarmSwitch")
 end
 
 function M.ensureClientHooks()
@@ -741,6 +903,9 @@ function M.setHostContext(driverPC, driverPawn, exterm, extermCtrl, driverIsLoca
     A.extermName = fullNameOf(exterm)
     A.extermCtrlName = fullNameOf(extermCtrl)
     A.pendingClears = {}
+    A.triggeredDoors = {}
+    A.triggeredSwitches = {}
+    A.lastCamGuardClock = -100.0
     A.lastStrongLoc = nil
     A.selfActionSuppressUntil = 0.0
     M.ensureHostHooks()
@@ -766,6 +931,9 @@ function M.clearHostContext()
     A.stealthListening = false
     A.onHostAlert = nil
     A.pendingClears = {}
+    A.triggeredDoors = {}
+    A.triggeredSwitches = {}
+    A.lastCamGuardClock = -100.0
     A.lastStrongLoc = nil
     A.selfActionSuppressUntil = 0.0
 end
@@ -843,14 +1011,28 @@ function M.clearLocalContext()
 end
 
 function M.tickHost()
-    if next(A.pendingClears) == nil then return end
+    if _G.DGEX_MAP_LOADING then return end
     local now = os.clock()
-    for pingType, item in pairs(A.pendingClears) do
-        if now >= item.clearAt then
-            if isValidObj(item.pc) then
-                pcall(function() item.pc:OC_ClearAllPings(true, pingType) end)
+    if next(A.pendingClears) ~= nil then
+        for pingType, item in pairs(A.pendingClears) do
+            if now >= item.clearAt then
+                if isValidObj(item.pc) then
+                    pcall(function() item.pc:OC_ClearAllPings(true, pingType) end)
+                end
+                A.pendingClears[pingType] = nil
             end
-            A.pendingClears[pingType] = nil
+        end
+    end
+
+    local mf = config.mapFeatures or {}
+    if not A.hostActive or not A.driverName or mf.enabled == false
+        or mf.preventDriverTrapFalseAlarms == false then return end
+    if now - A.lastCamGuardClock < (mf.clearSecurityCamSelfTrackSec or 0.15) then return end
+    A.lastCamGuardClock = now
+    local ok, cameras = pcall(FindAllOf, "BP_Trap_SecurityCamera_C")
+    for _, cam in pairs(ok and cameras or {}) do
+        if tracksDriver(cam) then
+            clearSecurityCamTracking(cam)
         end
     end
 end
@@ -873,6 +1055,9 @@ function M.reset()
     A.lastPingLabelByType = {}
     A.rewrittenPingActors = {}
     A.pendingClears = {}
+    A.triggeredDoors = {}
+    A.triggeredSwitches = {}
+    A.lastCamGuardClock = -100.0
     A.lastStrongLoc = nil
     A.lastTierClock = { [1] = -100.0, [2] = -100.0, [3] = -100.0 }
     A.lastDeafNoticeClock = -100.0

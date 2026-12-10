@@ -5,7 +5,7 @@ local config = {
     -- 第一部分：房主 / 玩家常用玩法配置（可按开黑习惯自由调整）
     -- ======================================================================
 
-    version = "1.3.1",
+    version = "1.3.2",
 
     protocolVersion = 110, -- 联机握手使用的 FRotator.Roll 协议号（1..359）。
 
@@ -160,6 +160,15 @@ local config = {
         tier1CooldownSec = 2.0,      -- 一级同类节流间隔（不同位置 >9m 仍立即刷新）
         tier2CooldownSec = 3.0,      -- 二级声源节流间隔
         tier3CooldownSec = 3.5,      -- 三级沙沙声节流间隔
+    },
+
+    -- 常规图特色机制适配开关（T08）
+    mapFeatures = {
+        enabled = true,
+        oneWayDoubleDoorKick = true,         -- H 踹开 BP_OneWayDoor_C（House_01）与 BP_OneWayDoor_DoubleDoor_C（Hideout_01）
+        preventDriverTrapFalseAlarms = true, -- 阻止监控摄像头/红外传感器/警犬误检隐藏 driverPawn 产生假警报
+        coopDoorAndFireAlarmAlerts = true,   -- 补齐 Farm_01 谷仓大门、Office_02 安保大门与 School_02 火警警报联动
+        clearSecurityCamSelfTrackSec = 0.15, -- 监控摄像头清零对隐藏 driverPawn 锁定的周期（秒）
     },
 
     -- 延迟到达地图选定对抗玩法后，提前隔离灭杀员。等待期可按空格切换预览镜头，下车后正式接管。

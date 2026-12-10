@@ -1607,6 +1607,11 @@ local SWING_DOOR_CLASSES = {
     "BP_HideoutDoor_Apartment_C",
 }
 
+local SPECIAL_ONEWAY_DOOR_CLASSES = {
+    "BP_OneWayDoor_C",
+    "BP_OneWayDoor_DoubleDoor_C",
+}
+
 local function getDoorCenterLoc(door)
     local loc = nil
     pcall(function()
@@ -1656,6 +1661,18 @@ function M.kickDoorsNear(exterm, currentYaw, driverPawn)
     local minDot = math.cos(math.rad(82.0))
     local actionExtra = getActionExtraRange()
 
+    local function getKickableDoorDistance(p)
+        if not p then return nil end
+        local dx, dy, dz = p.X - exLoc.X, p.Y - exLoc.Y, p.Z - exLoc.Z
+        local d2 = math.sqrt(dx * dx + dy * dy)
+        if not (d2 <= (260.0 + actionExtra) and math.abs(dz) <= 220.0) then return nil end
+        if d2 <= 150.0 then return d2 end
+        local ux, uy = dx / d2, dy / d2
+        local dotBody = ux * fx + uy * fy
+        local dotAim = aimFx and (ux * aimFx + uy * aimFy) or -1.0
+        if math.max(dotBody, dotAim) >= minDot then return d2 end
+    end
+
     local ctrl = nil
     pcall(function() ctrl = exterm:GetController() end)
 
@@ -1672,103 +1689,90 @@ function M.kickDoorsNear(exterm, currentYaw, driverPawn)
                     local dFull = fullNameOf(d)
                     if dFull and not visited[dFull] and not dFull:find("Default__", 1, true) then
                         visited[dFull] = true
-                        local p = getDoorCenterLoc(d)
-                        if p then
-                            local dx, dy, dz = p.X - exLoc.X, p.Y - exLoc.Y, p.Z - exLoc.Z
-                            local d2 = math.sqrt(dx * dx + dy * dy)
-                            if d2 <= (260.0 + actionExtra) and math.abs(dz) <= 220.0 then
-                                local inFront = (d2 <= 150.0)
-                                if not inFront and d2 > 1.0 then
-                                    local ux, uy = dx / d2, dy / d2
-                                    local dotBody = ux * fx + uy * fy
-                                    local dotAim = aimFx and (ux * aimFx + uy * aimFy) or -1.0
-                                    inFront = math.max(dotBody, dotAim) >= minDot
-                                end
-                                if inFront then
-                                    local isOpen, opening = false, false
-                                    local needsKey, isLocked, canBreach, isOneWay = false, false, false, false
-                                    pcall(function() isOpen = (d.doorIsOpen == true) end)
-                                    pcall(function() opening = (d.OpeningClosing == true) end)
-                                    pcall(function()
-                                        needsKey = (d.LockedRequiresKeyItem == true) or (d.IsLockedRequiresKeyItem == true)
-                                    end)
-                                    pcall(function() isLocked = (d["doorLocked?"] == true) end)
-                                    pcall(function() canBreach = (d.ExterminatorCanBreachOneWay == true) end)
-                                    pcall(function() isOneWay = (d.IsOneWayDoor == true) end)
+                        local d2 = getKickableDoorDistance(getDoorCenterLoc(d))
+                        if d2 then
+                            local isOpen, opening = false, false
+                            local needsKey, isLocked, canBreach, isOneWay = false, false, false, false
+                            pcall(function() isOpen = (d.doorIsOpen == true) end)
+                            pcall(function() opening = (d.OpeningClosing == true) end)
+                            pcall(function()
+                                needsKey = (d.LockedRequiresKeyItem == true) or (d.IsLockedRequiresKeyItem == true)
+                            end)
+                            pcall(function() isLocked = (d["doorLocked?"] == true) end)
+                            pcall(function() canBreach = (d.ExterminatorCanBreachOneWay == true) end)
+                            pcall(function() isOneWay = (d.IsOneWayDoor == true) end)
 
-                                    local shortD = util.shortName(dFull)
-                                    if isOpen or opening then
-                                        -- 门已打开或正在开关，跳过
-                                    elseif needsKey then
-                                        util.log("[KickDoor] 跳过需要钥匙的门 %s (d2=%.0f)", shortD, d2)
-                                        blockedReason = blockedReason or "key"
-                                    elseif config.respectOneWayDoorBreach ~= false and isOneWay then
-                                        if canBreach then
-                                            local ok1, err1 = pcall(function() d:InteractWithDoor_Int(exterm, nil, true) end)
-                                            local nowOpening, aftOpen, aftAnim = doorNowOpening(d)
-                                            if ok1 and nowOpening then
-                                                opened = opened + 1
-                                                local aftOneWay = nil
-                                                pcall(function() aftOneWay = d.IsOneWayDoor end)
-                                                util.log("[KickDoor] 已破除并踹开单向门 %s (d2=%.0f) via InteractWithDoor_Int(breach=true) -> doorIsOpen=%s OpeningClosing=%s IsOneWayDoor=%s",
-                                                    shortD, d2, tostring(aftOpen), tostring(aftAnim), tostring(aftOneWay))
-                                            else
-                                                util.log("[KickDoor] 可突破单向门 %s 尝试破除未立即打开 (ok=%s err=%s)",
-                                                    shortD, tostring(ok1), tostring(err1))
-                                            end
-                                        elseif isActorOnOneWayUnlockSide(d, exterm) then
-                                            pcall(function() d:DeactivateObstacle_Int() end)
-                                            pcall(function() d:MC_OneWayDoorUnlocked() end)
-                                            pcall(function() d:UnlockDoubleDoorPartner() end)
-                                            pcall(function() d:InteractWithDoor_Int(exterm, nil, true) end)
-                                            local nowOpening, aftOpen, aftAnim = doorNowOpening(d)
-                                            if nowOpening then
-                                                opened = opened + 1
-                                                local aftOneWay = nil
-                                                pcall(function() aftOneWay = d.IsOneWayDoor end)
-                                                util.log("[KickDoor] 从可解锁侧打开单向门 %s (d2=%.0f) -> doorIsOpen=%s OpeningClosing=%s IsOneWayDoor=%s",
-                                                    shortD, d2, tostring(aftOpen), tostring(aftAnim), tostring(aftOneWay))
-                                            end
-                                        else
-                                            pcall(function() d:LockedShake() end)
-                                            util.log("[KickDoor] 跳过不可从该侧踹开的单向门 %s (d2=%.0f, IsOneWayDoor=true, ExterminatorCanBreachOneWay=false, onUnlockSide=false)",
-                                                shortD, d2)
-                                            blockedReason = blockedReason or "oneway"
-                                        end
-                                    elseif isLocked and not canBreach then
-                                        util.log("[KickDoor] 跳过不可突破的锁门 %s (d2=%.0f)", shortD, d2)
+                            local shortD = util.shortName(dFull)
+                            if isOpen or opening then
+                                -- 门已打开或正在开关，跳过
+                            elseif needsKey then
+                                util.log("[KickDoor] 跳过需要钥匙的门 %s (d2=%.0f)", shortD, d2)
+                                blockedReason = blockedReason or "key"
+                            elseif config.respectOneWayDoorBreach ~= false and isOneWay then
+                                if canBreach then
+                                    local ok1, err1 = pcall(function() d:InteractWithDoor_Int(exterm, nil, true) end)
+                                    local nowOpening, aftOpen, aftAnim = doorNowOpening(d)
+                                    if ok1 and nowOpening then
+                                        opened = opened + 1
+                                        local aftOneWay = nil
+                                        pcall(function() aftOneWay = d.IsOneWayDoor end)
+                                        util.log("[KickDoor] 已破除并踹开单向门 %s (d2=%.0f) via InteractWithDoor_Int(breach=true) -> doorIsOpen=%s OpeningClosing=%s IsOneWayDoor=%s",
+                                            shortD, d2, tostring(aftOpen), tostring(aftAnim), tostring(aftOneWay))
                                     else
-                                        -- 源码 BP_Exterminator.cpp:L3340 原版踢门直接传 InteractWithDoor_Int(this, nil, true)，
-                                        -- BP_Door.cpp:L1176 内部会在 ExterminatorCanBreachOneWay=true 时自动破除单向门
-                                        local method = nil
+                                        util.log("[KickDoor] 可突破单向门 %s 尝试破除未立即打开 (ok=%s err=%s)",
+                                            shortD, tostring(ok1), tostring(err1))
+                                    end
+                                elseif isActorOnOneWayUnlockSide(d, exterm) then
+                                    pcall(function() d:DeactivateObstacle_Int() end)
+                                    pcall(function() d:MC_OneWayDoorUnlocked() end)
+                                    pcall(function() d:UnlockDoubleDoorPartner() end)
+                                    pcall(function() d:InteractWithDoor_Int(exterm, nil, true) end)
+                                    local nowOpening, aftOpen, aftAnim = doorNowOpening(d)
+                                    if nowOpening then
+                                        opened = opened + 1
+                                        local aftOneWay = nil
+                                        pcall(function() aftOneWay = d.IsOneWayDoor end)
+                                        util.log("[KickDoor] 从可解锁侧打开单向门 %s (d2=%.0f) -> doorIsOpen=%s OpeningClosing=%s IsOneWayDoor=%s",
+                                            shortD, d2, tostring(aftOpen), tostring(aftAnim), tostring(aftOneWay))
+                                    end
+                                else
+                                    pcall(function() d:LockedShake() end)
+                                    util.log("[KickDoor] 跳过不可从该侧踹开的单向门 %s (d2=%.0f, IsOneWayDoor=true, ExterminatorCanBreachOneWay=false, onUnlockSide=false)",
+                                        shortD, d2)
+                                    blockedReason = blockedReason or "oneway"
+                                end
+                            elseif isLocked and not canBreach then
+                                util.log("[KickDoor] 跳过不可突破的锁门 %s (d2=%.0f)", shortD, d2)
+                            else
+                                -- 源码 BP_Exterminator.cpp:L3340 原版踢门直接传 InteractWithDoor_Int(this, nil, true)，
+                                -- BP_Door.cpp:L1176 内部会在 ExterminatorCanBreachOneWay=true 时自动破除单向门
+                                local method = nil
 
-                                        local ok1, err1 = pcall(function() d:InteractWithDoor_Int(exterm, nil, true) end)
-                                        if ok1 and doorNowOpening(d) then
-                                            method = "InteractWithDoor_Int(nil,alt=true)"
+                                local ok1, err1 = pcall(function() d:InteractWithDoor_Int(exterm, nil, true) end)
+                                if ok1 and doorNowOpening(d) then
+                                    method = "InteractWithDoor_Int(nil,alt=true)"
+                                else
+                                    local ok2, err2 = pcall(function() d:InteractWithDoor_Int(exterm, nil, false) end)
+                                    if ok2 and doorNowOpening(d) then
+                                        method = "InteractWithDoor_Int(nil,alt=false)"
+                                    else
+                                        local ok3, err3 = pcall(function() d:TriggerDoor(0.25, ctrl, true) end)
+                                        if ok3 then
+                                            method = "TriggerDoor(0.25,deadly=true)"
                                         else
-                                            local ok2, err2 = pcall(function() d:InteractWithDoor_Int(exterm, nil, false) end)
-                                            if ok2 and doorNowOpening(d) then
-                                                method = "InteractWithDoor_Int(nil,alt=false)"
-                                            else
-                                                local ok3, err3 = pcall(function() d:TriggerDoor(0.25, ctrl, true) end)
-                                                if ok3 then
-                                                    method = "TriggerDoor(0.25,deadly=true)"
-                                                else
-                                                    util.log("[KickDoor] 踹门失败 %s: e1=%s e2=%s e3=%s",
-                                                        shortD, tostring(err1), tostring(err2), tostring(err3))
-                                                end
-                                            end
-                                        end
-
-                                        if method then
-                                            opened = opened + 1
-                                            local aftOpen, aftAnim = false, false
-                                            pcall(function() aftOpen = (d.doorIsOpen == true) end)
-                                            pcall(function() aftAnim = (d.OpeningClosing == true) end)
-                                            util.log("[KickDoor] 已踹开门 %s (d2=%.0f) via %s -> doorIsOpen=%s OpeningClosing=%s",
-                                                shortD, d2, method, tostring(aftOpen), tostring(aftAnim))
+                                            util.log("[KickDoor] 踹门失败 %s: e1=%s e2=%s e3=%s",
+                                                shortD, tostring(err1), tostring(err2), tostring(err3))
                                         end
                                     end
+                                end
+
+                                if method then
+                                    opened = opened + 1
+                                    local aftOpen, aftAnim = false, false
+                                    pcall(function() aftOpen = (d.doorIsOpen == true) end)
+                                    pcall(function() aftAnim = (d.OpeningClosing == true) end)
+                                    util.log("[KickDoor] 已踹开门 %s (d2=%.0f) via %s -> doorIsOpen=%s OpeningClosing=%s",
+                                        shortD, d2, method, tostring(aftOpen), tostring(aftAnim))
                                 end
                             end
                         end
@@ -1776,6 +1780,51 @@ function M.kickDoorsNear(exterm, currentYaw, driverPawn)
                 end
             end
         end)
+    end
+    local mf = config.mapFeatures or {}
+    if mf.enabled ~= false and mf.oneWayDoubleDoorKick ~= false then
+        local extermWorld = pickupWorldName(exterm)
+        for _, cls in ipairs(SPECIAL_ONEWAY_DOOR_CLASSES) do
+            pcall(function()
+                for _, d in pairs(FindAllOf(cls) or {}) do
+                    local dFull = fullNameOf(d)
+                    if dFull and not visited[dFull] and not dFull:find("Default__", 1, true) then
+                        visited[dFull] = true
+                        local destroying = false
+                        pcall(function() destroying = (d:IsActorBeingDestroyed() == true) end)
+                        local doorWorld = extermWorld and pickupWorldName(d)
+                        if not destroying and (not doorWorld or doorWorld == extermWorld) then
+                            local p = nil
+                            pcall(function()
+                                local mesh = d.DoorMesh
+                                if isValidObj(mesh) then p = mesh:K2_GetComponentLocation() end
+                            end)
+                            if not p then pcall(function() p = d:K2_GetActorLocation() end) end
+                            local d2 = getKickableDoorDistance(p)
+                            if d2 then
+                                local isAct = false
+                                pcall(function() isAct = (d.IsActivated == true) end)
+                                if not isAct then
+                                    -- nil 走原生非浣熊破门路径，避免计入浣熊任务进度。
+                                    pcall(function() d:MeleeBreakOpen_Int(nil) end)
+                                    local aftAct = false
+                                    pcall(function() aftAct = (d.IsActivated == true) end)
+                                    if not aftAct then
+                                        pcall(function() d:Server_GenericToollessInteraction(nil) end)
+                                        pcall(function() aftAct = (d.IsActivated == true) end)
+                                    end
+                                    if aftAct then
+                                        opened = opened + 1
+                                        local shortD = util.shortName(dFull)
+                                        util.log("[KickDoor] 已破除单向特殊门 %s (d2=%.0f) -> IsActivated=%s", shortD, d2, tostring(aftAct))
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end)
+        end
     end
     return opened, blockedReason
 end

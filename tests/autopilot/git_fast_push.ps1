@@ -99,7 +99,7 @@ try {
         }
 
         Write-Host "[GitFastPush] Fetching base '$baseRef'..." -ForegroundColor Cyan
-        Invoke-GitSafe @('-c','credential.helper=','fetch','--depth','1',$remoteUrl,"refs/heads/${baseRef}:refs/remotes/origin/${baseRef}") | Out-Null
+        Invoke-GitSafe @('-c','credential.helper=','fetch','--depth','1',$remoteUrl,"+refs/heads/${baseRef}:refs/remotes/origin/${baseRef}") | Out-Null
         Invoke-GitSafe @('checkout','-B',$Branch,"refs/remotes/origin/${baseRef}",'-q') | Out-Null
 
         # 1) All Scripts/*.lua

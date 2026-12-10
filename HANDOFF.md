@@ -1,7 +1,7 @@
 # DGExterminatorPlay — 工程交接文档（Handoff）
 
-> 更新时间：2026-12-10 14:40  
-> 当前 Gitee `master` 正式发布版本：**`DGExterminatorPlay` v1.00**（Tag `v1.00` / Release `v1.00` / 本地 `GoldMaster` 冷备，未动）；当前研发主干分支：**`dev`（Tag `v1.3.1-beta`）**（在 `v1.3.0` 之上完成 **`T07b` 双 Boss 图 `Map_Hideout_1B` John→Joe 顺序接力 1vN 原型**——开启 `config.bossMaps.hideout1B` 并将 `Scripts/bossfight.lua` 扩充至 `334` 行，移除 `BP_VaultKeyDoor_C` 缩放以保留 `2` 把 Boss 钥匙开门闭环、压制 `WatchMainBossHP` 衣柜 `TriggerHPPercent -> 0`、实现 John (`50/75/100 HP`) 战败后 `0.65s` 无缝将主/客机控权接力切换至持钉耙 Joe (`45/70/90 HP`) 并至双败+救出 Jimothy 撤离胜利；共 26 个 Lua 脚本，`protocolVersion=110` 向下兼容，已通过 `verify_v131_boss_hideout1b.ps1` 9/9 全绿（含 3 轮 Boss 接力与 `-NoGameSync` 黄金烟雾 14/14 PASS）及 4 张实机截屏审阅，Steam 目录零触碰，已写入推荐人类试玩清单）
+> 更新时间：2026-12-10 15:06  
+> 当前 Gitee `master` 正式发布版本：**`DGExterminatorPlay` v1.00**（Tag `v1.00` / Release `v1.00` / 本地 `GoldMaster` 冷备，未动）；当前研发主干分支：**`dev`（Tag `v1.3.2-beta`）**（在 `v1.3.1` 之上完成 **`T08` 常规图特色机制深度适配巡检**——新增 `config.mapFeatures` 5 项独立开关，在 `Scripts/skills.lua` 为 `Map_House_01` `BP_OneWayDoor_C` 与 `Map_Hideout_01` `BP_OneWayDoor_DoubleDoor_C` 接入 `H` 键原生破门、在 `Scripts/alerts.lua` 阻止监控摄像头/红外传感器/警犬误检隐藏 `driverPawn` 引发自触发假警报（850cm 内有真实浣熊绝不误拦），并修复 `Map_Office_02` 安保区大门/`Map_Farm_01` 谷仓大门原版蓝图遗漏 `GetController()` 导致不报警与 `Map_School_02` 火警警报拉响联动；同时修复 `tests/pc2_qa_node/pc2_qa_poller.ps1` 路径重写剥离 `.ps1` UTF-8 BOM 与 `$qaBranch?` 变量解析两项 PC2 工具链 P1 缺陷；共 26 个 Lua 脚本，`protocolVersion=110` 向下兼容，已通过 `verify_v132_map_features.ps1` 10/10 全绿（单次双开跨 5 图 6 轮测试 + `-NoGameSync` 黄金烟雾 14/14 PASS）及 4 张实机截屏审阅，Steam 目录零触碰，已写入推荐人类试玩清单）
 
 ---
 

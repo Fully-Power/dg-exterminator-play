@@ -195,7 +195,8 @@ switch ($Action) {
                 $upd = $upd.Replace('F:\DumpsterGangTools\clumsy', $clumsyDirLocal)
             }
             if ($upd -ne $raw) {
-                [System.IO.File]::WriteAllText($tf.FullName, $upd, $Utf8NoBom)
+                $encOut = if ($tf.Extension -ieq '.ps1') { New-Object System.Text.UTF8Encoding($true) } else { $Utf8NoBom }
+                [System.IO.File]::WriteAllText($tf.FullName, $upd, $encOut)
                 $rewrittenCnt++
             }
         }
@@ -216,7 +217,7 @@ switch ($Action) {
         # Ensure qa-reports branch exists (NEVER touches master or v*-test!)
         $exists = $false
         try {
-            $null = Invoke-RestMethod -Uri "$ApiBase/branches/$qaBranch?access_token=$([Uri]::EscapeDataString($Token))" -Method Get -TimeoutSec 20
+            $null = Invoke-RestMethod -Uri "$ApiBase/branches/${qaBranch}?access_token=$([Uri]::EscapeDataString($Token))" -Method Get -TimeoutSec 20
             $exists = $true
         } catch { $exists = $false }
         if (-not $exists) {

@@ -3650,6 +3650,334 @@ local function handleCommand(cmd)
         local escOpen = "?"
         pcall(function() if isValid(wgs) then escOpen = tostring(wgs.EscapeOpen) end end)
         writeResult(string.format("V131_COMPLETE_RESCUE ok=%s escOpen=%s pre=[%s] post=[%s] err=%s", tostring(ok), escOpen, preDiag, postDiag, tostring(err)))
+
+    elseif string.sub(cmd, 1, 12) == "V132_TRAVEL " then
+        local targetMap = string.gsub(string.sub(cmd, 13), "^%s*(.-)%s*$", "%1")
+        local w, wgs = nil, nil
+        pcall(function() w = pc:GetWorld(); if isValid(w) then wgs = w.GameState end end)
+        if not isValid(wgs) then wgs = gs end
+        local ok, err = false, "no_gs"
+        if isValid(wgs) and #targetMap > 0 then
+            ok, err = pcall(function() wgs:ServerAdvanceToNextMap_Int(targetMap) end)
+        end
+        writeResult(string.format("V132_TRAVEL ok=%s map=%s err=%s", tostring(ok), targetMap, tostring(err)))
+
+    elseif string.sub(cmd, 1, 23) == "V132_PLACE_SPECIAL_DOOR" then
+        local clsArg = string.match(cmd, "^V132_PLACE_SPECIAL_DOOR%s+(%S+)") or "BP_OneWayDoor_DoubleDoor_C"
+        local wName = nil
+        pcall(function() local w = pc:GetWorld(); if isValid(w) then wName = safeName(w) end end)
+        local function inCurW(o)
+            if not isValid(o) then return false end
+            if not wName then return true end
+            local ow = nil
+            pcall(function() ow = safeName(o:GetWorld()) end)
+            return ow == wName
+        end
+        local exterm, racs = getExtermAndRaccoons()
+        local driver = getEnemyAndDriverRaccoon(exterm, racs)
+        local targetDoor = nil
+        pcall(function()
+            for _, d in pairs(FindAllOf(clsArg) or {}) do
+                if inCurW(d) and not string.find(safeName(d), "Default__", 1, true) then
+                    local act = false
+                    pcall(function() act = (d.IsActivated == true) end)
+                    if not act then targetDoor = d; break end
+                end
+            end
+        end)
+        if isValid(targetDoor) and isValid(driver) and isValid(pc) and pc.Pawn == driver then
+            local dl, df = nil, { X = 1.0, Y = 0.0, Z = 0.0 }
+            pcall(function()
+                local dm = targetDoor.DoorMesh
+                if isValid(dm) then dl = dm:K2_GetComponentLocation() end
+            end)
+            if not dl then pcall(function() dl = targetDoor:K2_GetActorLocation() end) end
+            pcall(function() df = targetDoor:GetActorForwardVector() end)
+            local dH = getCapHalfHeight(driver) or 134.0
+            local tx, ty, tz = dl.X + df.X * 170.0, dl.Y + df.Y * 170.0, dl.Z + dH + 10.0
+            local faceYaw = math.deg(math.atan(dl.Y - ty, dl.X - tx))
+            local faceRot = { Pitch = 0.0, Yaw = faceYaw, Roll = 0.0 }
+            local ok, err = pcall(function()
+                driver:K2_SetActorLocation({ X = tx, Y = ty, Z = tz }, false, {}, true)
+                pcall(function() driver:K2_SetActorRotation(faceRot, false) end)
+                pcall(function() pc:SetControlRotation(faceRot) end)
+                syncTeleport(driver, true)
+            end)
+            local actNow = false
+            pcall(function() actNow = (targetDoor.IsActivated == true) end)
+            writeResult(string.format("V132_PLACE_SPECIAL_DOOR ok=%s act=%s door=%s err=%s", tostring(ok), tostring(actNow), safeName(targetDoor), tostring(err)))
+        else
+            writeResult(string.format("V132_PLACE_SPECIAL_DOOR ok=false door=%s driver=%s pawnMatch=%s", safeName(targetDoor), safeName(driver), tostring(isValid(pc) and pc.Pawn == driver)))
+        end
+
+    elseif string.sub(cmd, 1, 23) == "V132_SPECIAL_DOOR_STATE" then
+        local clsArg = string.match(cmd, "^V132_SPECIAL_DOOR_STATE%s+(%S+)") or "BP_OneWayDoor_DoubleDoor_C"
+        local wName = nil
+        pcall(function() local w = pc:GetWorld(); if isValid(w) then wName = safeName(w) end end)
+        local cnt, actCnt = 0, 0
+        pcall(function()
+            for _, d in pairs(FindAllOf(clsArg) or {}) do
+                if isValid(d) and not string.find(safeName(d), "Default__", 1, true) then
+                    local ow = nil
+                    pcall(function() ow = safeName(d:GetWorld()) end)
+                    if not wName or ow == wName then
+                        cnt = cnt + 1
+                        if d.IsActivated == true then actCnt = actCnt + 1 end
+                    end
+                end
+            end
+        end)
+        writeResult(string.format("V132_SPECIAL_DOOR_STATE cls=%s count=%d act=%d", clsArg, cnt, actCnt))
+
+    elseif string.sub(cmd, 1, 19) == "V132_TEST_DOG_ALERT" then
+        local mode = string.match(cmd, "^V132_TEST_DOG_ALERT%s+(%S+)") or "driver"
+        local wName = nil
+        pcall(function() local w = pc:GetWorld(); if isValid(w) then wName = safeName(w) end end)
+        local exterm, racs = getExtermAndRaccoons()
+        local driver, enemy = getEnemyAndDriverRaccoon(exterm, racs)
+        local target = (mode == "enemy") and enemy or driver
+        local dog, dogLoc = nil, nil
+        pcall(function()
+            for _, d in pairs(FindAllOf("BP_MinorAI_Dog_C") or {}) do
+                if isValid(d) and not string.find(safeName(d), "Default__", 1, true) then
+                    local ow = nil
+                    pcall(function() ow = safeName(d:GetWorld()) end)
+                    if not wName or ow == wName then
+                        dog = d
+                        dogLoc = d:K2_GetActorLocation()
+                        break
+                    end
+                end
+            end
+        end)
+        if not isValid(dog) and isValid(exterm) then
+            pcall(function()
+                local w = pc:GetWorld()
+                local cls = StaticFindObject("/Game/BP/Gameplay/MinorAI/BP_MinorAI_Dog.BP_MinorAI_Dog_C")
+                if not isValid(cls) and type(LoadAsset) == "function" then
+                    cls = LoadAsset("/Game/BP/Gameplay/MinorAI/BP_MinorAI_Dog.BP_MinorAI_Dog_C")
+                end
+                local pt = nil
+                for _, p in pairs(FindAllOf("BP_AIPatrolPoints_Dog_C") or {}) do
+                    if isValid(p) and not string.find(safeName(p), "Default__", 1, true) then
+                        local ow = nil
+                        pcall(function() ow = safeName(p:GetWorld()) end)
+                        if not wName or ow == wName then pt = p; break end
+                    end
+                end
+                local sloc = isValid(pt) and pt:K2_GetActorLocation() or exterm:K2_GetActorLocation()
+                if isValid(w) and isValid(cls) and sloc then
+                    dog = w:SpawnActor(cls, sloc, { Pitch = 0.0, Yaw = 0.0, Roll = 0.0 })
+                    if isValid(dog) then dogLoc = dog:K2_GetActorLocation() end
+                end
+            end)
+        end
+        if not isValid(dog) and isValid(exterm) then
+            dog = exterm
+            pcall(function() dogLoc = exterm:K2_GetActorLocation() end)
+        end
+        local exCtrl = nil
+        if isValid(exterm) then pcall(function() exCtrl = exterm:GetController() end) end
+        local ok, err = false, "missing_actor"
+        if isValid(exCtrl) and isValid(dog) and dogLoc and isValid(target) then
+            ok, err = pcall(function()
+                exCtrl:ForceExterminatorToLocationIfNearby_Int(dogLoc, 2000.0, 5000.0, dog, false, {}, false, true, dog, target)
+            end)
+        end
+        writeResult(string.format("V132_TEST_DOG_ALERT ok=%s mode=%s dog=%s target=%s err=%s", tostring(ok), mode, safeName(dog), safeName(target), tostring(err)))
+
+    elseif cmd == "V132_TEST_SECURITY_WING_DOOR" then
+        local wName = nil
+        pcall(function() local w = pc:GetWorld(); if isValid(w) then wName = safeName(w) end end)
+        local exterm, racs = getExtermAndRaccoons()
+        local _, enemy = getEnemyAndDriverRaccoon(exterm, racs)
+        local enemyPS = isValid(enemy) and enemy.PlayerState or nil
+        local total, scaled, targetDoor = 0, 0, nil
+        pcall(function()
+            for _, d in pairs(FindAllOf("BP_SecurityWingDoors_C") or {}) do
+                if isValid(d) and not string.find(safeName(d), "Default__", 1, true) then
+                    local ow = nil
+                    pcall(function() ow = safeName(d:GetWorld()) end)
+                    if not wName or ow == wName then
+                        total = total + 1
+                        if d.IsCoOpInteractible == false and d.CoOpInteractible_CustomPlayerCount == 1 then
+                            scaled = scaled + 1
+                        end
+                        if not targetDoor and d.IsActivated ~= true then
+                            targetDoor = d
+                        end
+                    end
+                end
+            end
+        end)
+        local ok, err = false, "no_door"
+        if isValid(targetDoor) then
+            ok, err = pcall(function()
+                targetDoor:Server_ActivateInteraction(enemyPS, {}, "")
+            end)
+        end
+        writeResult(string.format("V132_TEST_SECURITY_WING_DOOR ok=%s total=%d scaled=%d door=%s err=%s", tostring(ok), total, scaled, safeName(targetDoor), tostring(err)))
+
+    elseif cmd == "V132_TEST_BARN_DOOR" then
+        local wName = nil
+        pcall(function() local w = pc:GetWorld(); if isValid(w) then wName = safeName(w) end end)
+        local exterm, racs = getExtermAndRaccoons()
+        local _, enemy = getEnemyAndDriverRaccoon(exterm, racs)
+        local enemyPS = isValid(enemy) and enemy.PlayerState or nil
+        local targetDoor = nil
+        pcall(function()
+            for _, d in pairs(FindAllOf("BP_BarnDoors_C") or {}) do
+                if isValid(d) and not string.find(safeName(d), "Default__", 1, true) then
+                    local ow = nil
+                    pcall(function() ow = safeName(d:GetWorld()) end)
+                    if (not wName or ow == wName) and d.IsActivated ~= true then
+                        targetDoor = d; break
+                    end
+                end
+            end
+        end)
+        local ok, err = false, "no_barn_door"
+        if isValid(targetDoor) then
+            ok, err = pcall(function()
+                targetDoor:Server_ActivateInteraction(enemyPS, {}, "")
+            end)
+        end
+        writeResult(string.format("V132_TEST_BARN_DOOR ok=%s door=%s err=%s", tostring(ok), safeName(targetDoor), tostring(err)))
+
+    elseif string.sub(cmd, 1, 23) == "V132_TEST_MOTION_SENSOR" then
+        local mode = string.match(cmd, "^V132_TEST_MOTION_SENSOR%s+(%S+)") or "driver"
+        local wName = nil
+        pcall(function() local w = pc:GetWorld(); if isValid(w) then wName = safeName(w) end end)
+        local exterm, racs = getExtermAndRaccoons()
+        local driver, enemy = getEnemyAndDriverRaccoon(exterm, racs)
+        local sen, senLoc = nil, nil
+        pcall(function()
+            for _, s in pairs(FindAllOf("BP_Trap_MotionSensor_C") or {}) do
+                if isValid(s) and not string.find(safeName(s), "Default__", 1, true) then
+                    local ow = nil
+                    pcall(function() ow = safeName(s:GetWorld()) end)
+                    if not wName or ow == wName then
+                        sen = s
+                        senLoc = s:K2_GetActorLocation()
+                        break
+                    end
+                end
+            end
+        end)
+        local exCtrl = nil
+        if isValid(exterm) then pcall(function() exCtrl = exterm:GetController() end) end
+        local ok, err = false, "missing_sensor"
+        if isValid(sen) and senLoc and isValid(exCtrl) then
+            if mode == "driver" then
+                -- Move enemy far away so only exterm/driverPawn is near sensor
+                if isValid(enemy) then
+                    pcall(function() enemy:K2_SetActorLocation({ X = senLoc.X + 4000.0, Y = senLoc.Y + 4000.0, Z = senLoc.Z }, false, {}, true) end)
+                end
+                if isValid(driver) then
+                    pcall(function()
+                        driver:K2_SetActorLocation({ X = senLoc.X + 80.0, Y = senLoc.Y, Z = senLoc.Z + 80.0 }, false, {}, true)
+                        syncTeleport(driver, true)
+                    end)
+                end
+            else
+                if isValid(enemy) then
+                    pcall(function() enemy:K2_SetActorLocation({ X = senLoc.X + 80.0, Y = senLoc.Y, Z = senLoc.Z + 80.0 }, false, {}, true) end)
+                end
+            end
+            ok, err = pcall(function()
+                sen["Activated?"] = true
+                sen.AlarmHasTriggered = true
+                exCtrl:ForceExterminatorToLocation_Int(senLoc, false)
+            end)
+        end
+        local alarmAft = "?"
+        if isValid(sen) then pcall(function() alarmAft = tostring(sen.AlarmHasTriggered) end) end
+        writeResult(string.format("V132_TEST_MOTION_SENSOR ok=%s mode=%s alarmAfter=%s sen=%s err=%s", tostring(ok), mode, alarmAft, safeName(sen), tostring(err)))
+
+    elseif cmd == "V132_TEST_FIREALARM" then
+        local wName = nil
+        pcall(function() local w = pc:GetWorld(); if isValid(w) then wName = safeName(w) end end)
+        local exterm, racs = getExtermAndRaccoons()
+        local _, enemy = getEnemyAndDriverRaccoon(exterm, racs)
+        local enemyPS = isValid(enemy) and enemy.PlayerState or nil
+        local sw = nil
+        pcall(function()
+            for _, s in pairs(FindAllOf("BP_FireAlarmSwitch_C") or {}) do
+                if isValid(s) and not string.find(safeName(s), "Default__", 1, true) then
+                    local ow = nil
+                    pcall(function() ow = safeName(s:GetWorld()) end)
+                    if not wName or ow == wName then sw = s; break end
+                end
+            end
+        end)
+        local ok, err = false, "no_switch"
+        if isValid(sw) then
+            ok, err = pcall(function() sw:HandleServerActivated(enemyPS) end)
+        end
+        local tripped = "?"
+        if isValid(sw) then pcall(function() tripped = tostring(sw.bSwitchTripped) end) end
+        writeResult(string.format("V132_TEST_FIREALARM ok=%s tripped=%s sw=%s err=%s", tostring(ok), tripped, safeName(sw), tostring(err)))
+
+    elseif string.sub(cmd, 1, 22) == "V132_TEST_SECURITY_CAM" then
+        local mode = string.match(cmd, "^V132_TEST_SECURITY_CAM%s+(%S+)") or "track_driver"
+        local wName = nil
+        pcall(function() local w = pc:GetWorld(); if isValid(w) then wName = safeName(w) end end)
+        local exterm, racs = getExtermAndRaccoons()
+        local driver, enemy = getEnemyAndDriverRaccoon(exterm, racs)
+        local cam, camLoc = nil, nil
+        pcall(function()
+            for _, c in pairs(FindAllOf("BP_Trap_SecurityCamera_C") or {}) do
+                if isValid(c) and not string.find(safeName(c), "Default__", 1, true) then
+                    local ow = nil
+                    pcall(function() ow = safeName(c:GetWorld()) end)
+                    if not wName or ow == wName then
+                        cam = c
+                        camLoc = c:K2_GetActorLocation()
+                        break
+                    end
+                end
+            end
+        end)
+        local exCtrl = nil
+        if isValid(exterm) then pcall(function() exCtrl = exterm:GetController() end) end
+        local ok, err = false, "no_cam"
+        if isValid(cam) and camLoc then
+            if mode == "track_driver" then
+                ok, err = pcall(function()
+                    cam["Activated?"] = true
+                    cam.TrackedRaccoon = driver
+                    cam.IsTracking = true
+                    cam.DetectionProgress = 0.85
+                end)
+            elseif mode == "check_cam" then
+                ok, err = true, "nil"
+            elseif mode == "alert_driver" and isValid(exCtrl) then
+                if isValid(enemy) then
+                    pcall(function() enemy:K2_SetActorLocation({ X = camLoc.X + 4000.0, Y = camLoc.Y + 4000.0, Z = camLoc.Z }, false, {}, true) end)
+                end
+                ok, err = pcall(function()
+                    cam.TrackedRaccoon = driver
+                    cam.AlarmHasTriggered = true
+                    exCtrl:ForceExterminatorToLocation_Int(camLoc, false)
+                end)
+            elseif mode == "alert_enemy" and isValid(exCtrl) then
+                if isValid(enemy) then
+                    pcall(function() enemy:K2_SetActorLocation({ X = camLoc.X + 80.0, Y = camLoc.Y, Z = camLoc.Z - 60.0 }, false, {}, true) end)
+                end
+                ok, err = pcall(function()
+                    cam.TrackedRaccoon = enemy
+                    cam.AlarmHasTriggered = true
+                    exCtrl:ForceExterminatorToLocation_Int(camLoc, false)
+                end)
+            end
+        end
+        local prog, trk, trkNil = "?", "?", "?"
+        if isValid(cam) then
+            pcall(function() prog = string.format("%.2f", cam.DetectionProgress or -1) end)
+            pcall(function() trk = tostring(cam.IsTracking) end)
+            pcall(function() trkNil = tostring(not isValid(cam.TrackedRaccoon)) end)
+        end
+        writeResult(string.format("V132_TEST_SECURITY_CAM ok=%s mode=%s prog=%s trk=%s trkNil=%s cam=%s err=%s", tostring(ok), mode, prog, trk, trkNil, safeName(cam), tostring(err)))
     end
 end
 
