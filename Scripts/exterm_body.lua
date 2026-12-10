@@ -97,6 +97,166 @@ function M.getCapsuleHalfHeight(actor)
     return sh
 end
 
+local CAMERA_CENTER = { X = 0.0, Y = 0.0, Z = 0.0 }
+local CAMERA_SOCKET_OFFSET = { X = 0.0, Y = 0.0, Z = 60.0 }
+
+local function cameraOffsetDiffers(actual, target, zThreshold)
+    return actual and (math.abs(actual.X - target.X) > 0.5
+        or math.abs(actual.Y - target.Y) > 0.5
+        or math.abs(actual.Z - target.Z) > zThreshold)
+end
+
+local function stopThrowCharge(pawn)
+    pawn.isChargingThrow = false
+    local timeline = pawn.Timeline_7
+    if isValidObj(timeline) then timeline:Stop() end
+end
+
+function M.applyCameraCenterLock(pawn, arm, stateBox)
+    if config.lockCameraCenter == false or stateBox.cameraCenterLockApplied then return end
+    if not isValidObj(pawn) or not isValidObj(arm) then return end
+    stateBox.cameraCenterLockApplied = true
+    pcall(function()
+        if type(arm.bEnableCameraLag) == "boolean" then
+            stateBox.savedEnableCamLag = arm.bEnableCameraLag
+            arm.bEnableCameraLag = false
+        end
+        if type(arm.CameraLagMaxDistance) == "number" then
+            stateBox.savedCamLagMaxDist = arm.CameraLagMaxDistance
+            arm.CameraLagMaxDistance = 0.0
+        end
+    end)
+    pcall(function()
+        local offset = arm.SocketOffset
+        if offset then
+            stateBox.savedSocketOffset = { X = offset.X, Y = offset.Y, Z = offset.Z }
+            arm.SocketOffset = CAMERA_SOCKET_OFFSET
+        end
+    end)
+    pcall(function()
+        local offset = arm.RelativeLocation
+        if offset then
+            stateBox.savedArmRelLocation = { X = offset.X, Y = offset.Y, Z = offset.Z }
+        end
+        arm:K2_SetRelativeLocation(CAMERA_CENTER, false, {}, true)
+    end)
+    pcall(function()
+        local distance = pawn["Camera Lag Max Distance"]
+        if type(distance) == "number" then
+            stateBox.savedPawnCamLagMaxDist = distance
+            pawn["Camera Lag Max Distance"] = 0.0
+        end
+    end)
+    pcall(function()
+        local cam = pawn.Camera
+        local offset = isValidObj(cam) and cam.RelativeLocation
+        if offset then
+            stateBox.savedCameraRelLocation = { X = offset.X, Y = offset.Y, Z = offset.Z }
+            if cameraOffsetDiffers(offset, CAMERA_CENTER, 0.5) then
+                cam:K2_SetRelativeLocation(CAMERA_CENTER, false, {}, true)
+            end
+        end
+    end)
+    pcall(function()
+        local cmc = pawn.CharacterMovement
+        if isValidObj(cmc) and type(cmc.bOrientRotationToMovement) == "boolean" then
+            stateBox.savedOrientRotToMove = cmc.bOrientRotationToMovement
+            cmc.bOrientRotationToMovement = true
+        end
+    end)
+    pcall(function()
+        if pawn.isChargingThrow == true then stopThrowCharge(pawn) end
+    end)
+    pcall(function()
+        if type(pawn.HasCustomizedAimCameraOffset) == "boolean" then
+            stateBox.savedHasCustomAimCamOffset = pawn.HasCustomizedAimCameraOffset
+            pawn.HasCustomizedAimCameraOffset = false
+        end
+    end)
+end
+
+function M.guardCameraCenterLock(pawn, arm, targetCamOffset)
+    if config.lockCameraCenter == false then return end
+    if isValidObj(arm) then
+        pcall(function()
+            if arm.bEnableCameraLag == true then arm.bEnableCameraLag = false end
+            if type(arm.CameraLagMaxDistance) == "number" and arm.CameraLagMaxDistance > 0.5 then
+                arm.CameraLagMaxDistance = 0.0
+            end
+            if cameraOffsetDiffers(arm.RelativeLocation, CAMERA_CENTER, 0.5) then
+                arm:K2_SetRelativeLocation(CAMERA_CENTER, false, {}, true)
+            end
+            if cameraOffsetDiffers(arm.SocketOffset, CAMERA_SOCKET_OFFSET, 2.0) then
+                arm.SocketOffset = CAMERA_SOCKET_OFFSET
+            end
+            if targetCamOffset and cameraOffsetDiffers(arm.TargetOffset, targetCamOffset, 1.0) then
+                arm.TargetOffset = targetCamOffset
+            end
+        end)
+    end
+    if not isValidObj(pawn) then return end
+    pcall(function()
+        local cam = pawn.Camera
+        if isValidObj(cam) and cameraOffsetDiffers(cam.RelativeLocation, CAMERA_CENTER, 0.5) then
+            cam:K2_SetRelativeLocation(CAMERA_CENTER, false, {}, true)
+        end
+    end)
+    pcall(function()
+        local cmc = pawn.CharacterMovement
+        if isValidObj(cmc) and cmc.bOrientRotationToMovement == false then
+            cmc.bOrientRotationToMovement = true
+        end
+    end)
+    pcall(function()
+        if pawn.isChargingThrow == true then stopThrowCharge(pawn) end
+    end)
+end
+
+function M.restoreCameraCenterLock(pawn, arm, stateBox)
+    if not stateBox.cameraCenterLockApplied then return end
+    if isValidObj(arm) then
+        if stateBox.savedEnableCamLag ~= nil then
+            pcall(function() arm.bEnableCameraLag = stateBox.savedEnableCamLag end)
+        end
+        if stateBox.savedCamLagMaxDist ~= nil then
+            pcall(function() arm.CameraLagMaxDistance = stateBox.savedCamLagMaxDist end)
+        end
+        if stateBox.savedSocketOffset then
+            pcall(function() arm.SocketOffset = stateBox.savedSocketOffset end)
+        end
+        pcall(function() arm:K2_SetRelativeLocation(stateBox.savedArmRelLocation or CAMERA_CENTER, false, {}, true) end)
+    end
+    if isValidObj(pawn) then
+        if stateBox.savedHasCustomAimCamOffset ~= nil then
+            pcall(function() pawn.HasCustomizedAimCameraOffset = stateBox.savedHasCustomAimCamOffset end)
+        end
+        if stateBox.savedPawnCamLagMaxDist ~= nil then
+            pcall(function() pawn["Camera Lag Max Distance"] = stateBox.savedPawnCamLagMaxDist end)
+        end
+        if stateBox.savedCameraRelLocation then
+            pcall(function()
+                local cam = pawn.Camera
+                if isValidObj(cam) then cam:K2_SetRelativeLocation(stateBox.savedCameraRelLocation, false, {}, true) end
+            end)
+        end
+        if stateBox.savedOrientRotToMove ~= nil then
+            pcall(function()
+                local cmc = pawn.CharacterMovement
+                if isValidObj(cmc) then cmc.bOrientRotationToMovement = stateBox.savedOrientRotToMove end
+            end)
+        end
+    end
+    stateBox.cameraCenterLockApplied = nil
+    stateBox.savedEnableCamLag = nil
+    stateBox.savedCamLagMaxDist = nil
+    stateBox.savedPawnCamLagMaxDist = nil
+    stateBox.savedSocketOffset = nil
+    stateBox.savedArmRelLocation = nil
+    stateBox.savedHasCustomAimCamOffset = nil
+    stateBox.savedCameraRelLocation = nil
+    stateBox.savedOrientRotToMove = nil
+end
+
 local EXTERM_CAM_IGNORE_COMPS = {
     "CapsuleComponent",
     "Mesh",

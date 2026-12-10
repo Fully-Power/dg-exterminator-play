@@ -673,6 +673,10 @@ local function isLocalRealCarrying(exterm, myPawnName)
     return not faceAtk
 end
 
+local function isWaitingForReliableCapLift()
+    return config.reliableClientCapLift ~= false and C.waitingHostCapSync
+end
+
 local function enforceLocalNoRaccoonLeftClick(myPawn)
     if not isValidObj(myPawn) then return end
     if type(C.lockedActionTargets) == "table" and not inputblock.hasBlocked() then
@@ -716,7 +720,14 @@ local function enforceLocalNoRaccoonLeftClick(myPawn)
             C.controlSpeed = repSpd
         end
     end
-    if not C.immobilized and not C.jailHandoffLocal then
+    if isWaitingForReliableCapLift() then
+        pcall(function()
+            local dcmc = myPawn.CharacterMovement
+            if isValidObj(dcmc) and type(dcmc.MaxWalkSpeed) == "number" and dcmc.MaxWalkSpeed > 1.0 then
+                dcmc.MaxWalkSpeed = 0.0
+            end
+        end)
+    elseif not C.immobilized and not C.jailHandoffLocal then
         local baseSpd = C.controlSpeed or config.controlSpeed
         local carryingNow = isLocalRealCarrying(C.exterm, C.myPawnName)
         -- 严格以房主复制的 CantGrabRaccoons 作为守门限速权威信号（绝不靠客机独立计时提前/延后限速引发 ClientAdjustPosition 卡顿）
@@ -752,6 +763,7 @@ local function enforceLocalNoRaccoonLeftClick(myPawn)
     if C.targetCamOffset or C.targetCamDist then
         pcall(function()
             local arm = myPawn.SpringArm
+            if C.cameraCenterLockApplied then body.guardCameraCenterLock(myPawn, arm, C.targetCamOffset) end
             if isValidObj(arm) then
                 if C.targetCamDist and type(arm.TargetArmLength) == "number" and math.abs(arm.TargetArmLength - C.targetCamDist) > 10.0 then
                     arm.TargetArmLength = C.targetCamDist
@@ -759,7 +771,7 @@ local function enforceLocalNoRaccoonLeftClick(myPawn)
                 if type(arm.bDoCollisionTest) == "boolean" and not arm.bDoCollisionTest then
                     arm.bDoCollisionTest = true
                 end
-                if C.targetCamOffset then
+                if config.lockCameraCenter == false and C.targetCamOffset then
                     local off = arm.TargetOffset
                     if off and math.abs((off.Z or 0.0) - C.targetCamOffset.Z) > 1.0 then
                         arm.TargetOffset = C.targetCamOffset
@@ -882,7 +894,7 @@ local function applyLocalImmobilize(myPawn, immobilized, reason)
             end)
         end
         if needRestore then
-            if isValidObj(dcmc) then
+            if not isWaitingForReliableCapLift() and isValidObj(dcmc) then
                 pcall(function() dcmc.MaxWalkSpeed = C.controlSpeed or config.controlSpeed end)
             end
             pcall(function()
@@ -1104,6 +1116,84 @@ local function installWarpHook()
     end
 end
 
+local function getExtermRelativeZ(exterm)
+    local relZ
+    pcall(function()
+        local root = exterm:K2_GetRootComponent()
+        local rel = isValidObj(root) and root.RelativeLocation
+        if rel and type(rel.Z) == "number" then relZ = rel.Z end
+    end)
+    return relZ
+end
+
+local function completeLocalCapsuleSync(triggerReason, elapsed, curRelZ, explicitPos)
+    C.waitingHostCapSync = false
+    local pawn, exterm = C.myPawn, C.exterm
+    local reliable = config.reliableClientCapLift ~= false
+    local exLoc = reliable and body.getLoc(exterm)
+    local exZ = exLoc and exLoc.Z
+    local matchedCap, addH = setLocalCapsuleMatched(pawn, exterm, true)
+    local loc = body.getLoc(pawn)
+    local preZ = (loc and loc.Z) or 0.0
+    local postZ, alreadyLifted = preZ, false
+
+    if matchedCap then
+        local _, dSHNew = getCapsuleDims(pawn)
+        local _, eSH = getCapsuleDims(exterm)
+        C.expectedRelZ = (eSH and dSHNew) and (eSH - dSHNew) or 5.6
+        if explicitPos then
+            postZ = explicitPos.Z
+            pcall(function() pawn:K2_SetActorLocation(explicitPos, false, {}, true) end)
+        else
+            local liftThresh = math.max(55.0, (addH or 110.0) * 0.70)
+            alreadyLifted = loc ~= nil and C.capSyncInitZ ~= nil and (preZ - C.capSyncInitZ) > liftThresh
+            if exZ and preZ < exZ - 20.0 then alreadyLifted = false end
+            if not alreadyLifted and loc and (addH or 0.0) > 10.0 then
+                postZ = preZ + addH + (reliable and 10.0 or 14.0)
+                if exZ then postZ = math.max(postZ, exZ - C.expectedRelZ + 6.0) end
+                pcall(function()
+                    pawn:K2_SetActorLocation({ X = loc.X, Y = loc.Y, Z = postZ }, false, {}, true)
+                end)
+            end
+        end
+        pcall(function()
+            exterm:K2_SetActorRelativeLocation({ X = 0.0, Y = 0.0, Z = C.expectedRelZ }, false, {}, true)
+            local root = exterm:K2_GetRootComponent()
+            if isValidObj(root) then root:SetUsingAbsoluteRotation(true) end
+        end)
+    end
+    pcall(function()
+        local cmc = pawn.CharacterMovement
+        if not isValidObj(cmc) then return end
+        if matchedCap then
+            if reliable or not alreadyLifted or (cmc.Velocity and math.abs(cmc.Velocity.Z or 0.0) > 1200.0) then
+                pcall(function() cmc.Velocity = { X = 0.0, Y = 0.0, Z = 0.0 } end)
+            end
+            pcall(function() cmc:SetMovementMode(1, 0) end)
+        end
+        if not C.immobilized then cmc.MaxWalkSpeed = C.controlSpeed or config.controlSpeed end
+    end)
+    if config.syncRemoteSpawnToExterm ~= false then flushLocalSmoothSync(pawn) end
+    if not matchedCap then
+        util.log("[ClientCapSync] 客机胶囊体尺寸未调整: trigger=%s elapsed=%.2fs", triggerReason, elapsed)
+        return
+    end
+    if C.targetCamDist then
+        pcall(function()
+            if type(pawn.CameraDistance) == "number" then pawn.CameraDistance = C.targetCamDist end
+            local arm = pawn.SpringArm
+            if isValidObj(arm) then
+                arm.TargetArmLength = C.targetCamDist
+                if C.targetCamOffset then arm.TargetOffset = C.targetCamOffset end
+            end
+        end)
+    end
+    if type(C.camProbeCh) == "number" then applyExtermCamProbeIgnore(exterm, C.camProbeCh, nil) end
+    util.log("[ClientCapSync] 客机完成胶囊体同步: trigger=%s elapsed=%.2fs relZ=%s->%.1f preZ=%.1f postZ=%.1f alreadyLifted=%s",
+        triggerReason, elapsed, tostring(curRelZ), C.expectedRelZ, preZ, postZ, tostring(alreadyLifted))
+    C.capDiagAtClock = os.clock() + 1.5
+end
+
 local function processPendingWarpFlush(wf)
     local pawn = C.myPawn
     if not isValidObj(pawn) then
@@ -1113,9 +1203,20 @@ local function processPendingWarpFlush(wf)
     end
     if fullNameOf(pawn) ~= wf.pawnName then return end
 
+    local exLoc = C.active and body.getLoc(C.exterm)
+    local exZ = exLoc and exLoc.Z
     if C.active and C.waitingHostCapSync then
-        C.capSyncInitZ = wf.z
-    elseif C.active then
+        local warpIsLifted = (C.capSyncInitZ ~= nil and (wf.z - C.capSyncInitZ) >= 60.0)
+            or (exZ ~= nil and (exZ - wf.z) >= -30.0 and (exZ - wf.z) <= 45.0)
+        local afterCapSyncStart = (type(wf.clock) == "number") and (wf.clock >= (C.capSyncStartClock or 0.0))
+        if config.reliableClientCapLift ~= false and afterCapSyncStart and warpIsLifted then
+            local now = os.clock()
+            completeLocalCapsuleSync("hostLiftWarp", now - (C.capSyncStartClock or now),
+                getExtermRelativeZ(C.exterm), { X = wf.x, Y = wf.y, Z = wf.z })
+            return
+        end
+        if not warpIsLifted then C.capSyncInitZ = wf.z end
+    elseif C.active and exZ and (exZ - wf.z) > 65.0 then
         local _, curSH = getCapsuleDims(pawn)
         if curSH and curSH > 80.0 then
             pcall(function()
@@ -1269,7 +1370,6 @@ local function enterClientMode(myPC, myPawn, exterm, isBossRelay)
             end
         end)
     end
-    netbridge.sendSkillFromClient(myPC, "clientReady")
     local addedHalfH = 0.0
     local _, curLocalSH = getCapsuleDims(myPawn)
     local localAlreadyEnlarged = (type(curLocalSH) == "number" and curLocalSH >= 80.0)
@@ -1297,8 +1397,6 @@ local function enterClientMode(myPC, myPawn, exterm, isBossRelay)
         if dSH and eSH then
             addedHalfH = math.max(0.0, (eSH * 0.96) - dSH)
         end
-        util.log("[Client] 已发 clientReady，等待房主先行放大胶囊体 (initAttached=%s initRelZ=%s initZ=%s localSH=%s estAddH=%.1f)",
-            tostring(C.everAttached), tostring(initRelZ), tostring(C.capSyncInitZ), tostring(curLocalSH), addedHalfH)
     end
 
     pcall(function()
@@ -1330,10 +1428,15 @@ local function enterClientMode(myPC, myPawn, exterm, isBossRelay)
     pcall(function()
         local cmc = myPawn.CharacterMovement
         if isValidObj(cmc) then
-            cmc.MaxWalkSpeed = exSpeed
+            cmc.MaxWalkSpeed = isWaitingForReliableCapLift() and 0.0 or exSpeed
             pcall(function() cmc:SetMovementMode(1, 0) end)
         end
     end)
+    netbridge.sendSkillFromClient(myPC, "clientReady")
+    if C.waitingHostCapSync then
+        util.log("[Client] 已发 clientReady，等待房主先行放大胶囊体 (initAttached=%s initRelZ=%s initZ=%s localSH=%s estAddH=%.1f)",
+            tostring(C.everAttached), tostring(initRelZ), tostring(C.capSyncInitZ), tostring(curLocalSH), addedHalfH)
+    end
     pcall(function()
         local ecmc = exterm.CharacterMovement
         if isValidObj(ecmc) and type(ecmc.MaxWalkSpeed) == "number" then
@@ -1347,7 +1450,6 @@ local function enterClientMode(myPC, myPawn, exterm, isBossRelay)
     C.targetCamDist = nil
     C.savedCamOffset = nil
     C.savedExtermSmoothMode = nil
-    C.savedSocketOffset = nil
     C.targetSocketX = nil
     C.cam = nil
     C.savedCamRel = nil
@@ -1374,7 +1476,11 @@ local function enterClientMode(myPC, myPawn, exterm, isBossRelay)
         end)
         local arm = myPawn.SpringArm
         if isValidObj(arm) then
-            pcall(function() arm:K2_SetRelativeLocation({ X = 0.0, Y = 0.0, Z = 0.0 }, false, {}, true) end)
+            if config.lockCameraCenter ~= false then
+                body.applyCameraCenterLock(myPawn, arm, C)
+            else
+                pcall(function() arm:K2_SetRelativeLocation({ X = 0.0, Y = 0.0, Z = 0.0 }, false, {}, true) end)
+            end
             C.savedArmLen = arm.TargetArmLength
             arm.TargetArmLength = targetCamDist
             local off = arm.TargetOffset
@@ -1383,8 +1489,8 @@ local function enterClientMode(myPC, myPawn, exterm, isBossRelay)
                 -- 枢轴控制在灭杀员肩部高度（~200cm），配合原生 CameraDistance=400cm 既拉远又不穿墙/卡房顶
                 local effectiveCamZ = math.max(35.0, math.min(70.0, (config.cameraOffsetZ or 155.0) - (addedHalfH or 0.0)))
                 local targetOff = {
-                    X = off.X,
-                    Y = off.Y,
+                    X = config.lockCameraCenter ~= false and 0.0 or off.X,
+                    Y = config.lockCameraCenter ~= false and 0.0 or off.Y,
                     Z = off.Z + effectiveCamZ,
                 }
                 arm.TargetOffset = targetOff
@@ -1457,6 +1563,7 @@ exitClientMode = function(skipWrites, isBossRelay)
     C.pendingWarpFlush = nil
     if skipWrites then inputblock.reset() else inputblock.restore() end
     if not skipWrites and isValidObj(C.myPawn) then
+        pcall(function() body.restoreCameraCenterLock(C.myPawn, C.myPawn.SpringArm, C) end)
         pcall(function()
             if type(C.savedCamDist) == "number" then
                 C.myPawn.CameraDistance = C.savedCamDist
@@ -1547,6 +1654,7 @@ exitClientMode = function(skipWrites, isBossRelay)
     C.predictLoggedTags = {}
     C.prevCarryHintActive = false
     C.prevHandHintActive = false
+    body.restoreCameraCenterLock(nil, nil, C)
     C.savedArmLen = nil
     C.savedTargetOffset = nil
     C.targetArmLen = nil
@@ -1711,12 +1819,14 @@ local function predictLocalThrow()
     local nc = config.netComp or {}
     if nc.enabled == false or nc.predictThrowMontage == false then return end
     local rate = 1.15
-    pcall(function()
-        local throwRate = C.exterm.ThrowAnimationPlayRate
-        if type(throwRate) == "number" then
-            rate = math.max(0.8, math.min(1.5, throwRate))
-        end
-    end)
+    if not config.skills or config.skills.ballisticThrow == false then
+        pcall(function()
+            local throwRate = C.exterm.ThrowAnimationPlayRate
+            if type(throwRate) == "number" then
+                rate = math.max(0.8, math.min(1.5, throwRate))
+            end
+        end)
+    end
     predictLocalMontage(skills.getThrowMontage(), rate, "throwItem", "投掷", false)
 end
 
@@ -2629,12 +2739,9 @@ function M.tick()
         return
     end
 
-    if not isValidObj(C.myPawn) or not isValidObj(C.exterm) then
-        exitClientMode(true)
-        return
-    end
-    if fullNameOf(C.myPawn) ~= C.myPawnName or fullNameOf(C.exterm) ~= C.extermName then
-        exitClientMode(true)
+    local canRestorePawn = not _G.DGEX_MAP_LOADING and isValidObj(C.myPawn) and fullNameOf(C.myPawn) == C.myPawnName
+    if not canRestorePawn or not isValidObj(C.exterm) or fullNameOf(C.exterm) ~= C.extermName then
+        exitClientMode(not canRestorePawn)
         return
     end
 
@@ -2699,82 +2806,21 @@ function M.tick()
         end
     end
 
-    -- Host-First 胶囊体握手完成检测：等房主放大并下调 exterm.RelZ（或房主上抬 Z）后再放大客机本地胶囊体
+    -- 兼容旧房主和 Warp 尚未到达时的 Host-First 握手兜底。
     if C.waitingHostCapSync then
-        local curRelZ = nil
-        if stillAttached then
-            pcall(function()
-                local root = C.exterm:K2_GetRootComponent()
-                if isValidObj(root) and root.RelativeLocation and type(root.RelativeLocation.Z) == "number" then
-                    curRelZ = root.RelativeLocation.Z
-                end
-            end)
-        end
-        local myLoc = nil
-        pcall(function() myLoc = C.myPawn:K2_GetActorLocation() end)
+        local curRelZ = stillAttached and getExtermRelativeZ(C.exterm) or nil
+        local myLoc = body.getLoc(C.myPawn)
         local elapsed = os.clock() - (C.capSyncStartClock or 0.0)
         local triggerReason = nil
         local initRelWasLow = (C.capSyncInitRelZ ~= nil and C.capSyncInitRelZ < 45.0)
-        if C.capSyncInitZ ~= nil and myLoc ~= nil and type(myLoc.Z) == "number" and (myLoc.Z - C.capSyncInitZ) > 70.0 then
+        if C.capSyncInitZ ~= nil and myLoc and (myLoc.Z - C.capSyncInitZ) > 70.0 then
             triggerReason = "serverLift"
         elseif stillAttached and curRelZ ~= nil and curRelZ < 45.0 and elapsed >= 0.08 and ((not initRelWasLow) or elapsed >= 0.25) then
             triggerReason = "relZ"
         elseif elapsed >= 1.2 then
             triggerReason = "timeout"
         end
-        if triggerReason then
-            C.waitingHostCapSync = false
-            local matchedCap, addH = setLocalCapsuleMatched(C.myPawn, C.exterm, true)
-            if matchedCap then
-                local _, dSHNew = getCapsuleDims(C.myPawn)
-                local _, eSH = getCapsuleDims(C.exterm)
-                C.expectedRelZ = (eSH and dSHNew) and (eSH - dSHNew) or 5.6
-                pcall(function()
-                    C.exterm:K2_SetActorRelativeLocation({ X = 0.0, Y = 0.0, Z = C.expectedRelZ }, false, {}, true)
-                    local root = C.exterm:K2_GetRootComponent()
-                    if isValidObj(root) then root:SetUsingAbsoluteRotation(true) end
-                end)
-                pcall(function() myLoc = C.myPawn:K2_GetActorLocation() end)
-                local preZ = (myLoc and myLoc.Z) or 0.0
-                local liftThresh = math.max(55.0, (addH or 110.0) * 0.70)
-                local alreadyLifted = (C.capSyncInitZ ~= nil and myLoc ~= nil and (preZ - C.capSyncInitZ) > liftThresh)
-                local postZ = preZ
-                if not alreadyLifted and myLoc and (addH or 0.0) > 10.0 then
-                    postZ = preZ + addH + 14.0
-                    pcall(function()
-                        C.myPawn:K2_SetActorLocation({ X = myLoc.X, Y = myLoc.Y, Z = postZ }, false, {}, true)
-                    end)
-                end
-                pcall(function()
-                    local cmc = C.myPawn.CharacterMovement
-                    if isValidObj(cmc) then
-                        if not alreadyLifted or (cmc.Velocity and math.abs(cmc.Velocity.Z or 0.0) > 1200.0) then
-                            cmc.Velocity = { X = 0.0, Y = 0.0, Z = 0.0 }
-                        end
-                        pcall(function() cmc:SetMovementMode(1, 0) end)
-                    end
-                end)
-                if config.syncRemoteSpawnToExterm ~= false then flushLocalSmoothSync(C.myPawn) end
-                if C.targetCamDist then
-                    pcall(function()
-                        if type(C.myPawn.CameraDistance) == "number" then
-                            C.myPawn.CameraDistance = C.targetCamDist
-                        end
-                        local arm = C.myPawn.SpringArm
-                        if isValidObj(arm) then
-                            arm.TargetArmLength = C.targetCamDist
-                            if C.targetCamOffset then arm.TargetOffset = C.targetCamOffset end
-                        end
-                    end)
-                end
-                if type(C.camProbeCh) == "number" then
-                    applyExtermCamProbeIgnore(C.exterm, C.camProbeCh, nil)
-                end
-                util.log("[ClientCapSync] 客机完成胶囊体同步: trigger=%s elapsed=%.2fs relZ=%s->%.1f preZ=%.1f postZ=%.1f alreadyLifted=%s",
-                    triggerReason, elapsed, tostring(curRelZ), C.expectedRelZ, preZ, postZ, tostring(alreadyLifted))
-                C.capDiagAtClock = os.clock() + 1.5
-            end
-        end
+        if triggerReason then completeLocalCapsuleSync(triggerReason, elapsed, curRelZ) end
     end
 
     if C.camDiagAtClock and os.clock() >= C.camDiagAtClock then
@@ -2897,7 +2943,7 @@ function M.tick()
                     local rel = root.RelativeLocation
                     if rel then
                         local relOff = math.abs(rel.X or 0.0) + math.abs(rel.Y or 0.0) + math.abs((rel.Z or 0.0) - C.expectedRelZ)
-                        if relOff > 12.0 then
+                        if relOff > (config.lockCameraCenter ~= false and 2.0 or 12.0) then
                             root:SetUsingAbsoluteRotation(true)
                             C.exterm:K2_SetActorRelativeLocation({ X = 0.0, Y = 0.0, Z = C.expectedRelZ }, false, {}, true)
                         end
@@ -2942,6 +2988,10 @@ function M.tick()
     end
 
     if C.tickCount % 25 == 1 then
+        if config.lockCameraCenter ~= false and not inputblock.hasBlocked() then
+            inputblock.block()
+            if inputblock.hasBlocked() then util.log("[Client] 检测到左键屏蔽失效，已自动补锁") end
+        end
         pcall(function()
             local mesh = C.myPawn.Mesh
             if isValidObj(mesh) then

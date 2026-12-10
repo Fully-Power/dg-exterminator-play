@@ -4394,6 +4394,397 @@ local function handleCommand(cmd)
                 end)
             end)
         end
+
+    elseif string.sub(cmd, 1, 15) == "V136_DIAG_STATE" then
+        local tag = string.sub(cmd, 17)
+        if #tag == 0 then tag = "CHK" end
+        local myPawn = nil
+        pcall(function() myPawn = pc.Pawn end)
+        local exterm = getExtermAndRaccoons()
+        local myLoc, exLoc, relLoc = nil, nil, nil
+        local capR, capH, mm, maxSpd, bOrient, bUseCtrl = -1, -1, -1, -1, "?", "?"
+        local armRel, armTgt, armSock, armLen, armLag, armLagSpd, armLagMax = "?", "?", "?", -1, "?", -1, -1
+        local camRelLoc, camRelRot, camLatCm, throwAcc = "?", "?", -999.0, -1.0
+        local exPar = "nil"
+        if isValid(myPawn) then
+            pcall(function() myLoc = myPawn:K2_GetActorLocation() end)
+            pcall(function()
+                local cap = myPawn.CapsuleComponent
+                if isValid(cap) then
+                    capR = cap:GetScaledCapsuleRadius()
+                    capH = cap:GetScaledCapsuleHalfHeight()
+                end
+            end)
+            pcall(function()
+                local cmc = myPawn.CharacterMovement
+                if isValid(cmc) then
+                    mm = cmc.MovementMode or -1
+                    maxSpd = cmc.MaxWalkSpeed or -1
+                    bOrient = tostring(cmc.bOrientRotationToMovement)
+                    bUseCtrl = tostring(cmc.bUseControllerDesiredRotation)
+                end
+            end)
+            pcall(function()
+                local arm = myPawn.SpringArm
+                if isValid(arm) then
+                    local rl = arm.RelativeLocation
+                    if rl then armRel = string.format("(%.1f,%.1f,%.1f)", rl.X, rl.Y, rl.Z) end
+                    local to = arm.TargetOffset
+                    if to then armTgt = string.format("(%.1f,%.1f,%.1f)", to.X, to.Y, to.Z) end
+                    local so = arm.SocketOffset
+                    if so then armSock = string.format("(%.1f,%.1f,%.1f)", so.X, so.Y, so.Z) end
+                    armLen = arm.TargetArmLength or -1
+                    armLag = tostring(arm.bEnableCameraLag)
+                    armLagSpd = arm.CameraLagSpeed or -1
+                    armLagMax = arm.CameraLagMaxDistance or -1
+                end
+            end)
+            pcall(function()
+                local cam = myPawn.Camera
+                if isValid(cam) then
+                    local rl = cam.RelativeLocation
+                    if rl then camRelLoc = string.format("(%.1f,%.1f,%.1f)", rl.X, rl.Y, rl.Z) end
+                    local rr = cam.RelativeRotation
+                    if rr then camRelRot = string.format("(%.1f,%.1f,%.1f)", rr.Pitch, rr.Yaw, rr.Roll) end
+                    if isValid(exterm) then
+                        local cl = cam:K2_GetComponentLocation()
+                        local cr = cam:K2_GetComponentRotation()
+                        local el = exterm:K2_GetActorLocation()
+                        if cl and cr and el then
+                            local yawRad = math.rad(cr.Yaw or 0.0)
+                            local rx, ry = -math.sin(yawRad), math.cos(yawRad)
+                            camLatCm = (el.X - cl.X) * rx + (el.Y - cl.Y) * ry
+                        end
+                    end
+                end
+            end)
+        end
+        if isValid(exterm) then
+            pcall(function() exLoc = exterm:K2_GetActorLocation() end)
+            pcall(function() exPar = safeName(exterm:GetAttachParentActor()) end)
+            pcall(function()
+                local rt = exterm:K2_GetRootComponent()
+                if isValid(rt) and rt.RelativeLocation then relLoc = rt.RelativeLocation end
+            end)
+            pcall(function()
+                if type(exterm.DifficultyAccuracyThrowOffset) == "number" then
+                    throwAcc = exterm.DifficultyAccuracyThrowOffset
+                end
+            end)
+        end
+        local function fmtV(v) return v and string.format("(%.1f,%.1f,%.1f)", v.X, v.Y, v.Z) or "nil" end
+        writeResult(string.format(
+            "V136_DIAG[%s] my=%s ex=%s rel=%s par=%s cap=(%.1f,%.1f) mm=%s spd=%.0f ori=%s ucd=%s armRel=%s armTgt=%s armSock=%s armLen=%.1f lag=%s(%.1f/%.1f) camRel=%s camRot=%s latCm=%.1f throwAcc=%.1f",
+            tag, fmtV(myLoc), fmtV(exLoc), fmtV(relLoc), exPar, capR, capH, tostring(mm), maxSpd, bOrient, bUseCtrl,
+            armRel, armTgt, armSock, armLen, armLag, armLagSpd, armLagMax, camRelLoc, camRelRot, camLatCm, throwAcc))
+
+    elseif string.sub(cmd, 1, 14) == "V136_TEST_WALK" then
+        local dir, durMs = string.match(cmd, "^V136_TEST_WALK%s+(%S+)%s+(%d+)")
+        dir = dir or "F"
+        durMs = tonumber(durMs) or 800
+        local myPawn = nil
+        pcall(function() myPawn = pc.Pawn end)
+        local exterm = getExtermAndRaccoons()
+        if not isValid(myPawn) then
+            writeResult("V136_WALK_ERR no_pawn")
+            return
+        end
+        local startLoc = nil
+        pcall(function() startLoc = myPawn:K2_GetActorLocation() end)
+        local startAt = os.clock()
+        local maxAbsLat, lastLat, samples = 0.0, 0.0, 0
+        local endSec = durMs / 1000.0
+        local function walkStep()
+            if not isValid(myPawn) then
+                writeResult("V136_WALK_ERR pawn_lost")
+                return
+            end
+            local elapsed = os.clock() - startAt
+            local cYaw = 0.0
+            pcall(function()
+                local r = pc:GetControlRotation()
+                if r then cYaw = r.Yaw or 0.0 end
+            end)
+            local angDeg = cYaw
+            if dir == "L" then angDeg = cYaw - 90.0
+            elseif dir == "R" then angDeg = cYaw + 90.0
+            elseif dir == "B" then angDeg = cYaw + 180.0 end
+            local rad = math.rad(angDeg)
+            pcall(function()
+                myPawn:AddMovementInput({ X = math.cos(rad), Y = math.sin(rad), Z = 0.0 }, 1.0, true)
+            end)
+            pcall(function()
+                local cam = myPawn.Camera
+                if isValid(cam) and isValid(exterm) then
+                    local cl = cam:K2_GetComponentLocation()
+                    local cr = cam:K2_GetComponentRotation()
+                    local el = exterm:K2_GetActorLocation()
+                    if cl and cr and el then
+                        local yRad = math.rad(cr.Yaw or 0.0)
+                        local rx, ry = -math.sin(yRad), math.cos(yRad)
+                        local lat = (el.X - cl.X) * rx + (el.Y - cl.Y) * ry
+                        lastLat = lat
+                        if math.abs(lat) > maxAbsLat then maxAbsLat = math.abs(lat) end
+                        samples = samples + 1
+                    end
+                end
+            end)
+            if elapsed >= endSec then
+                local endLoc = nil
+                pcall(function() endLoc = myPawn:K2_GetActorLocation() end)
+                local d2 = 0.0
+                if startLoc and endLoc then
+                    d2 = math.sqrt((endLoc.X - startLoc.X)^2 + (endLoc.Y - startLoc.Y)^2)
+                end
+                writeResult(string.format("V136_WALK[%s] d2=%.1f startZ=%.1f endZ=%.1f maxAbsLat=%.1f lastLat=%.1f samples=%d",
+                    dir, d2, startLoc and startLoc.Z or 0, endLoc and endLoc.Z or 0, maxAbsLat, lastLat, samples))
+                return
+            end
+            ExecuteInGameThreadWithDelay(10, walkStep)
+        end
+        ExecuteInGameThreadWithDelay(10, walkStep)
+
+    elseif string.sub(cmd, 1, 16) == "V136_STAGE_THROW" then
+        local distArg = tonumber(string.match(cmd, "^V136_STAGE_THROW%s+(%d+)")) or 600
+        local exterm, racs = getExtermAndRaccoons()
+        local driver, enemy = getEnemyAndDriverRaccoon(exterm, racs)
+        if not (isValid(exterm) and isValid(driver) and isValid(enemy)) then
+            writeResult("V136_THROW_ERR missing_actors")
+            return
+        end
+        local itemPicked = "none"
+        local aimYaw, aimPitch = 0.0, 0.0
+        local exLoc, enLoc = nil, nil
+        pcall(function()
+            exLoc = exterm:K2_GetActorLocation()
+            local exRot = exterm:K2_GetActorRotation()
+            local yaw = exRot and exRot.Yaw or 0.0
+            local fx, fy = math.cos(math.rad(yaw)), math.sin(math.rad(yaw))
+            -- Pick a clear horizontal direction (no wall/prop blocking the throw path + solid floor under target)
+            pcall(function()
+                local ksl = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+                if isValid(ksl) then
+                    local ign = { driver, exterm, enemy }
+                    local c1, c2 = { R = 1, G = 0, B = 0, A = 1 }, { R = 0, G = 1, B = 0, A = 1 }
+                    local bestYaw = nil
+                    for deg = 0, 315, 45 do
+                        local yTry = yaw + deg
+                        local rx, ry = math.cos(math.rad(yTry)), math.sin(math.rad(yTry))
+                        local tx0, ty0 = exLoc.X + rx * distArg, exLoc.Y + ry * distArg
+                        local hitLo, hitHi, hitFl = {}, {}, {}
+                        local blkLo = ksl:LineTraceSingle(exterm,
+                            { X = exLoc.X, Y = exLoc.Y, Z = exLoc.Z - 40.0 },
+                            { X = tx0, Y = ty0, Z = exLoc.Z - 95.0 },
+                            0, false, ign, 0, hitLo, true, c1, c2, 0.0)
+                        local blkHi = ksl:LineTraceSingle(exterm,
+                            { X = exLoc.X, Y = exLoc.Y, Z = exLoc.Z + 55.0 },
+                            { X = tx0, Y = ty0, Z = exLoc.Z - 70.0 },
+                            0, false, ign, 0, hitHi, true, c1, c2, 0.0)
+                        local hasFl = ksl:LineTraceSingle(exterm,
+                            { X = tx0, Y = ty0, Z = exLoc.Z - 30.0 },
+                            { X = tx0, Y = ty0, Z = exLoc.Z - 210.0 },
+                            0, false, ign, 0, hitFl, true, c1, c2, 0.0)
+                        if blkLo == false and blkHi == false and hasFl == true then
+                            bestYaw = yTry
+                            break
+                        end
+                    end
+                    if bestYaw then
+                        yaw = bestYaw
+                        fx, fy = math.cos(math.rad(yaw)), math.sin(math.rad(yaw))
+                    end
+                end
+            end)
+            -- Place enemy straight ahead at distArg on same floor
+            local tx = exLoc.X + fx * distArg
+            local ty = exLoc.Y + fy * distArg
+            local tz = exLoc.Z - 110.0
+            pcall(function() enemy:ExitKnockedOutState_Int() end)
+            pcall(function() enemy.Ragdolled = false end)
+            pcall(function() enemy["Warp Raccoon to Position Int"](enemy, { X = tx, Y = ty, Z = tz }) end)
+            enemy:K2_SetActorLocation({ X = tx, Y = ty, Z = tz }, false, {}, true)
+            enLoc = enemy:K2_GetActorLocation()
+            -- Aim driver controller directly from camera pivot height toward enemy center
+            local eyeZ = exLoc.Z + 95.0
+            local dx, dy, dz = enLoc.X - exLoc.X, enLoc.Y - exLoc.Y, (enLoc.Z + 12.0) - eyeZ
+            local horiz = math.sqrt(dx * dx + dy * dy)
+            aimYaw = math.deg(math.atan(dy, dx))
+            aimPitch = math.deg(math.atan(dz, math.max(1.0, horiz)))
+            -- Pick up a nearby throwable BP_PhysicsItem_C
+            local items = FindAllOf("BP_PhysicsItem_C")
+            if items then
+                for _, it in pairs(items) do
+                    if isValid(it) then
+                        local okP = pcall(function() exterm:PickUpItem_Int(it, true) end)
+                        local mesh = nil
+                        pcall(function()
+                            local comp = exterm.PickedUpItemRightHand
+                            if isValid(comp) then mesh = comp.StaticMesh end
+                        end)
+                        if okP and isValid(mesh) then
+                            itemPicked = safeName(it)
+                            break
+                        end
+                    end
+                end
+            end
+        end)
+        writeResult(string.format("V136_THROW_STAGED dist=%d item=%s aimYaw=%.1f aimPitch=%.1f ex=(%.0f,%.0f,%.0f) en=(%.0f,%.0f,%.0f)",
+            distArg, itemPicked, aimYaw, aimPitch,
+            exLoc and exLoc.X or 0, exLoc and exLoc.Y or 0, exLoc and exLoc.Z or 0,
+            enLoc and enLoc.X or 0, enLoc and enLoc.Y or 0, enLoc and enLoc.Z or 0))
+
+    elseif string.sub(cmd, 1, 14) == "V136_AIM_LOCAL" then
+        local y, p = string.match(cmd, "^V136_AIM_LOCAL%s+(-?%d+%.?%d*)%s+(-?%d+%.?%d*)")
+        local ok = pcall(function()
+            pc:SetControlRotation({ Pitch = tonumber(p) or 0.0, Yaw = tonumber(y) or 0.0, Roll = 0.0 })
+        end)
+        writeResult(string.format("V136_AIM_LOCAL ok=%s yaw=%s pitch=%s", tostring(ok), tostring(y), tostring(p)))
+
+    elseif cmd == "V136_CHECK_ENEMY_HIT" then
+        local exterm, racs = getExtermAndRaccoons()
+        local _, enemy = getEnemyAndDriverRaccoon(exterm, racs)
+        local rag, rState, z = "?", "?", 0.0
+        if isValid(enemy) then
+            pcall(function() rag = tostring(enemy.Ragdolled) end)
+            pcall(function() rState = tostring(enemy.RaccoonState) end)
+            pcall(function() local l = enemy:K2_GetActorLocation(); if l then z = l.Z end end)
+        end
+        writeResult(string.format("V136_ENEMY_HIT rag=%s rState=%s z=%.1f", rag, rState, z))
+
+    elseif cmd == "V136_TRACK_THROW" then
+        -- Snapshot existing physics items + world gravity, then sample newly spawned item every 16ms for 1.1s
+        local exterm, racs = getExtermAndRaccoons()
+        local _, enemy = getEnemyAndDriverRaccoon(exterm, racs)
+        local gravZ = 0.0
+        pcall(function()
+            local w = pc:GetWorld()
+            if isValid(w) and w.GetGravityZ then gravZ = w:GetGravityZ() end
+        end)
+        local before = {}
+        pcall(function()
+            local list = FindAllOf("BP_PhysicsItem_C")
+            if list then
+                for _, it in pairs(list) do
+                    if isValid(it) then before[safeName(it)] = true end
+                end
+            end
+        end)
+        local tracked = nil
+        local initVel, initPos, damp = "?", "?", -1.0
+        local minD3, bestDxy, bestDz, bestT = 1e9, 0.0, 0.0, 0.0
+        local samplesLog = {}
+        local sampleTicks = 0
+        local startAt = os.clock()
+        local enLoc0 = isValid(enemy) and enemy:K2_GetActorLocation() or nil
+        local doneT = false
+        local function trackStep()
+            if doneT then return end
+            local el = os.clock() - startAt
+            if not isValid(tracked) then
+                pcall(function()
+                    local list = FindAllOf("BP_PhysicsItem_C")
+                    if list then
+                        for _, it in pairs(list) do
+                            if isValid(it) and not before[safeName(it)] then
+                                tracked = it
+                                local p = it:K2_GetActorLocation()
+                                if p then initPos = string.format("(%.0f,%.0f,%.0f)", p.X, p.Y, p.Z) end
+                                local sm = it.StaticMesh or it:K2_GetRootComponent()
+                                if isValid(sm) then
+                                    local lv = sm:GetPhysicsLinearVelocity(FName("None"))
+                                    if lv then initVel = string.format("(%.0f,%.0f,%.0f)", lv.X, lv.Y, lv.Z) end
+                                    pcall(function() damp = sm:GetLinearDamping() end)
+                                end
+                                break
+                            end
+                        end
+                    end
+                end)
+            end
+            if isValid(tracked) and enLoc0 then
+                sampleTicks = sampleTicks + 1
+                pcall(function()
+                    local p = tracked:K2_GetActorLocation()
+                    if p then
+                        if sampleTicks == 1 or sampleTicks == 3 or sampleTicks == 6 or sampleTicks == 10 or sampleTicks == 15 or sampleTicks == 22 then
+                            local v = tracked:GetVelocity()
+                            samplesLog[#samplesLog + 1] = string.format("t%.2f:(%.0f,%.0f,%.0f)v(%.0f,%.0f,%.0f)",
+                                el, p.X, p.Y, p.Z, v and v.X or 0, v and v.Y or 0, v and v.Z or 0)
+                        end
+                        local dx, dy, dz = p.X - enLoc0.X, p.Y - enLoc0.Y, p.Z - enLoc0.Z
+                        local d3 = math.sqrt(dx * dx + dy * dy + dz * dz)
+                        if d3 < minD3 then
+                            minD3 = d3
+                            bestDxy = math.sqrt(dx * dx + dy * dy)
+                            bestDz = dz
+                            bestT = el
+                        end
+                    end
+                end)
+            end
+            if el >= 1.0 then
+                doneT = true
+                local endPos, endSpd, launched = "?", 0.0, "?"
+                if isValid(tracked) then
+                    pcall(function()
+                        local p = tracked:K2_GetActorLocation()
+                        if p then endPos = string.format("(%.0f,%.0f,%.0f)", p.X, p.Y, p.Z) end
+                        local v = tracked:GetVelocity()
+                        if v then endSpd = math.sqrt(v.X*v.X + v.Y*v.Y + v.Z*v.Z) end
+                        launched = tostring(tracked.Launched)
+                    end)
+                end
+                writeResult(string.format("V136_TRACK item=%s initPos=%s initVel=%s minD3=%.1f(dxy=%.1f,dz=%.1f@%.2fs) endPos=%s launched=%s pts=[%s]",
+                    safeName(tracked), initPos, initVel, minD3, bestDxy, bestDz, bestT, endPos, launched, table.concat(samplesLog, ";")))
+                return
+            end
+            ExecuteInGameThreadWithDelay(16, trackStep)
+        end
+        ExecuteInGameThreadWithDelay(16, trackStep)
+
+    elseif cmd == "V136_POISON_CAM" then
+        local myPawn = nil
+        pcall(function() myPawn = pc.Pawn end)
+        local ok = false
+        if isValid(myPawn) then
+            ok = pcall(function()
+                local arm = myPawn.SpringArm
+                if isValid(arm) then
+                    arm:K2_SetRelativeLocation({ X = -40.0, Y = 25.0, Z = 0.0 }, false, {}, true)
+                    arm.SocketOffset = { X = 0.0, Y = 45.0, Z = 45.0 }
+                    arm.bEnableCameraLag = true
+                    arm.CameraLagMaxDistance = 55.0
+                end
+                local cmc = myPawn.CharacterMovement
+                if isValid(cmc) then cmc.bOrientRotationToMovement = false end
+                myPawn.isChargingThrow = true
+            end)
+        end
+        writeResult("V136_POISON_CAM ok=" .. tostring(ok))
+
+    elseif cmd == "V136_CHECK_INPUTBLOCK" then
+        local lmbFound = 0
+        local totalMappings = 0
+        local readOk = false
+        pcall(function()
+            local s = StaticFindObject("/Script/Engine.Default__InputSettings")
+            if isValid(s) then
+                local got = s:GetInputSettings()
+                if isValid(got) then s = got end
+                s.ActionMappings:ForEach(function(_, elem)
+                    totalMappings = totalMappings + 1
+                    pcall(function()
+                        local m = elem:get()
+                        local kn = m.Key.KeyName:ToString()
+                        if kn == "LeftMouseButton" then lmbFound = lmbFound + 1 end
+                    end)
+                end)
+                readOk = (totalMappings > 0)
+            end
+        end)
+        writeResult(string.format("V136_INPUTBLOCK readOk=%s total=%d lmbMappings=%d blocked=%s",
+            tostring(readOk), totalMappings, lmbFound, tostring(readOk and lmbFound == 0)))
     end
 end
 

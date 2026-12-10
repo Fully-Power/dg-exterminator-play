@@ -95,6 +95,10 @@ local function handleAction(action)
     elseif action == "cycleExterm" then
         puppet.cycleExterminator()
     elseif action == "stopAll" then
+        if config.lockCameraCenter ~= false and (client.isActive() or client.isPreWaitActive()) then
+            util.log("[Main] 客机灭杀员期间忽略 U 键 stopAll，防止误恢复浣熊左键映射")
+            return
+        end
         puppet.detach(false)
     elseif action == "dumpInfo" then
         puppet.dumpExterminatorInfo()

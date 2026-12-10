@@ -5,9 +5,9 @@ local config = {
     -- 第一部分：房主 / 玩家常用玩法配置（可按开黑习惯自由调整）
     -- ======================================================================
 
-    version = "1.3.5",
+    version = "1.3.6",
 
-    protocolVersion = 111, -- 联机握手使用的 FRotator.Roll 协议号（1..359）。
+    protocolVersion = 112, -- 联机握手使用的 FRotator.Roll 协议号（1..359）。
 
     -- 进入任务关卡时弹出玩法选择（1 随机、2 指定、3 原版合作）。
     promptModeOnMissionStart = true,
@@ -127,6 +127,10 @@ local config = {
 
     -- 技能参数（1v3 竞技平衡预设）
     skills = {
+        ballisticThrow      = true,   -- 使用右手重力抛物线投掷，取消固定抬头、强制上抛和 AI 过顶散射
+        throwSpeed          = 3200.0, -- 锁敌与自由投掷的弹道基准速度（厘米/秒）
+        throwGravity        = 3920.0, -- 游戏物理实测重力加速度（cm/s²，用于精确弹道解算）
+        throwIgnoreSelfCollision = true, -- 脱手道具忽略灭杀员与驱动者的移动碰撞
         attackRange         = 310.0,  -- 抓捕/攻击有效水平距离（厘米，兼容联机延迟）
         attackConeDeg       = 80.0,   -- 抓捕/攻击前方扇形半角（±80°，贴脸 <=150cm 360° 必锁）
         kickRange           = 260.0,  -- 踢击有效距离（厘米）
@@ -404,6 +408,9 @@ local config = {
 
     -- 客机接管时用原生 Warp 和 SmoothSync:Teleport() 同步至灭杀员下车点或沙发位。
     syncRemoteSpawnToExterm = true,
+    reliableClientCapLift = true, -- 客机等待胶囊体握手时锁速，房主收到 clientReady 后补发可靠上抬 Warp
+
+    lockCameraCenter = true, -- 接管时关闭弹簧臂延迟并守卫偏移和朝向，防止误按 U 后解除客机左键屏蔽
 
     -- 接管挂载期间暂停灭杀员的 SmoothSync 插值，避免卡顿与动画闪烁。退出、入笼交接或掉线时恢复。
     disableExtermSmoothSyncOnAttach = true,

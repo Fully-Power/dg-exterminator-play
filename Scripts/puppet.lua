@@ -178,6 +178,7 @@ local S = {
     attached = false,
     clientReadyReceived = false,
     remoteSpawnTarget = nil,
+    remoteExtermStandLoc = nil,
     smoothVx = 0.0,
     smoothVy = 0.0,
     syncMovingLatch = false,
@@ -858,6 +859,9 @@ local function enforceNoRaccoonLeftClick(driverPawn)
         if S.driverTargetCamOffset or S.driverTargetCamDist then
             pcall(function()
                 local arm = driverPawn.SpringArm
+                if S.cameraCenterLockApplied then
+                    body.guardCameraCenterLock(driverPawn, arm, S.driverTargetCamOffset)
+                end
                 if isValidObj(arm) then
                     if S.driverTargetCamDist and type(arm.TargetArmLength) == "number" and math.abs(arm.TargetArmLength - S.driverTargetCamDist) > 10.0 then
                         arm.TargetArmLength = S.driverTargetCamDist
@@ -865,7 +869,7 @@ local function enforceNoRaccoonLeftClick(driverPawn)
                     if type(arm.bDoCollisionTest) == "boolean" and not arm.bDoCollisionTest then
                         arm.bDoCollisionTest = true
                     end
-                    if S.driverTargetCamOffset then
+                    if config.lockCameraCenter == false and S.driverTargetCamOffset then
                         local off = arm.TargetOffset
                         if off and math.abs((off.Z or 0.0) - S.driverTargetCamOffset.Z) > 1.0 then
                             arm.TargetOffset = S.driverTargetCamOffset
@@ -1888,7 +1892,10 @@ local function exitPreMatchWait(forTakeover, skipWrites)
 
     if isLocal then
         previewcam.stop(skipWrites == true)
-        if not skipWrites and not forTakeover then
+        if skipWrites then
+            -- LoadMap Pre 会先结束备战，再调用 detach；此处仍持有本机左键屏蔽。
+            inputblock.reset()
+        elseif not forTakeover then
             inputblock.restore()
             stealth.exit()
         end
@@ -2010,6 +2017,7 @@ end
 
 --- 清理控制状态并恢复玩家与灭杀员；skipWrites=true 时只清缓存，绝不触碰可能销毁的对象
 function M.detach(skipWrites, disconnected)
+    local hadLocalInputBlock = S.driverIsLocal == true or S.preWaitIsLocal == true
     if S.driverIsLocal then emotewheel.clearActive(skipWrites or _G.DGEX_MAP_LOADING == true) end
     local opts
     if type(disconnected) == "table" then
@@ -2021,15 +2029,18 @@ function M.detach(skipWrites, disconnected)
     S.lastAIGuardLogClock = nil
     S.prevDriverLoc, S.prevDriverClock = nil, nil
     S.remoteSpawnTarget = nil
+    S.remoteExtermStandLoc = nil
     local aiResumed = false
     if S.preWaitActive then
         exitPreMatchWait(false, skipWrites == true or _G.DGEX_MAP_LOADING == true)
         S.autoAssignedThisMap = true
     end
-    if skipWrites then
-        inputblock.reset()
-    else
-        inputblock.restore()
+    if hadLocalInputBlock then
+        if skipWrites then
+            inputblock.reset()
+        else
+            inputblock.restore()
+        end
     end
     if not skipWrites then
         if not _G.DGEX_MAP_LOADING then
@@ -2059,6 +2070,7 @@ function M.detach(skipWrites, disconnected)
                 pcall(function() S.driverPawn.JumpMaxCount = S.driverSavedJumpMaxCount end)
             end
             if S.driverIsLocal then
+                pcall(function() body.restoreCameraCenterLock(S.driverPawn, S.driverPawn.SpringArm, S) end)
                 pcall(function()
                     if type(S.driverSavedCamDist) == "number" then
                         S.driverPawn.CameraDistance = S.driverSavedCamDist
@@ -2208,7 +2220,7 @@ function M.detach(skipWrites, disconnected)
     S.savedAnimTickOpt = nil
     S.driverSavedSpeed = nil
     S.driverSavedArmLen = nil
-    S.driverSavedSocketOffset = nil
+    body.restoreCameraCenterLock(nil, nil, S)
     S.driverTargetSocketX = nil
     S.driverCam = nil
     S.driverSavedCamRel = nil
@@ -2525,6 +2537,7 @@ local function takeoverPlayer(targetPlayer, targetExterm, opts)
     S.driverDisplayName = targetPlayer.name
     S.clientReadyReceived = false
     S.remoteSpawnTarget = nil
+    S.remoteExtermStandLoc = nil
 
     -- 接管前必须先强制退出布娃娃物理！否则若玩家恰处于被击倒布娃娃状态，随后禁用 Mesh 碰撞会让 Pelvis 在 Chaos 中飞天，
     -- BP_Raccoon::ReceiveTick 的 Server_RagdollPelvis 会把角色连同挂载的灭杀员一起瞬移到几百米高空！
@@ -2584,6 +2597,9 @@ local function takeoverPlayer(targetPlayer, targetExterm, opts)
         local exRot = exterm:K2_GetActorRotation()
         startYaw = exRot and exRot.Yaw or 0.0
         local targetPos = { X = exLoc.X, Y = exLoc.Y, Z = exLoc.Z - zOffset + 8.0 }
+        if not driverIsLocal and config.reliableClientCapLift ~= false then
+            S.remoteExtermStandLoc = { X = exLoc.X, Y = exLoc.Y, Z = exLoc.Z }
+        end
         if not driverIsLocal and config.syncRemoteSpawnToExterm ~= false then
             S.remoteSpawnTarget = { X = targetPos.X, Y = targetPos.Y, Z = targetPos.Z }
             local warpOk, warpErr = pcall(function()
@@ -2687,7 +2703,11 @@ local function takeoverPlayer(targetPlayer, targetExterm, opts)
             end)
             local arm = driverPawn.SpringArm
             if isValidObj(arm) then
-                pcall(function() arm:K2_SetRelativeLocation({ X = 0.0, Y = 0.0, Z = 0.0 }, false, {}, true) end)
+                if config.lockCameraCenter ~= false then
+                    body.applyCameraCenterLock(driverPawn, arm, S)
+                else
+                    pcall(function() arm:K2_SetRelativeLocation({ X = 0.0, Y = 0.0, Z = 0.0 }, false, {}, true) end)
+                end
                 savedArmLen = arm.TargetArmLength
                 arm.TargetArmLength = targetCamDist
                 local off = arm.TargetOffset
@@ -2696,8 +2716,8 @@ local function takeoverPlayer(targetPlayer, targetExterm, opts)
                     -- 枢轴控制在灭杀员肩部高度（~200cm），配合原生 CameraDistance=400cm 既拉远又不穿墙/卡房顶
                     local effectiveCamZ = math.max(35.0, math.min(70.0, (config.cameraOffsetZ or 155.0) - (addedHalfH or 0.0)))
                     local targetOff = {
-                        X = off.X,
-                        Y = off.Y,
+                        X = config.lockCameraCenter ~= false and 0.0 or off.X,
+                        Y = config.lockCameraCenter ~= false and 0.0 or off.Y,
                         Z = off.Z + effectiveCamZ,
                     }
                     arm.TargetOffset = targetOff
@@ -4131,7 +4151,7 @@ function M.tick()
             local rel = isValidObj(root) and root.RelativeLocation or nil
             if rel then
                 local relOff = math.abs(rel.X or 0.0) + math.abs(rel.Y or 0.0) + math.abs((rel.Z or 0.0) - S.zOffset)
-                if relOff > 12.0 then
+                if relOff > (config.lockCameraCenter ~= false and 2.0 or 12.0) then
                     S.exterm:K2_SetActorRelativeLocation({ X = 0.0, Y = 0.0, Z = S.zOffset }, false, {}, true)
                 end
             end
@@ -4496,8 +4516,8 @@ function M.handleRemoteSkill(pc, skillName, meta)
             end)
             -- v0.69 版本握手：客机 Mod 版本与房主不一致时在房主屏幕提示（不阻断接管，避免旧客机直接无法游玩）
             local nc = config.netComp or {}
+            local remoteProto = type(meta) == "table" and meta.proto or nil
             if nc.enabled ~= false and nc.warnVersionMismatch ~= false then
-                local remoteProto = type(meta) == "table" and meta.proto or nil
                 if remoteProto ~= netbridge.PROTO then
                     local remoteVer = netbridge.formatProto(remoteProto)
                     util.log("[VersionCheck] 版本不一致：房主 v%s (proto=%d)，客机 [%s] %s", tostring(config.version),
@@ -4514,6 +4534,8 @@ function M.handleRemoteSkill(pc, skillName, meta)
                 local eh = getCapsuleHalfHeight(S.exterm)
                 S.zOffset = (dh and eh) and (eh - dh) or 0.0
                 local preZ, postZ = 0.0, 0.0
+                local liftedPos
+                local reliable = config.reliableClientCapLift ~= false
                 pcall(function()
                     local loc = S.driverPawn:K2_GetActorLocation()
                     if loc then
@@ -4527,16 +4549,32 @@ function M.handleRemoteSkill(pc, skillName, meta)
                             end
                         end
                         preZ = baseLoc.Z or 0.0
+                        postZ = preZ
                         if (addedH or 0.0) > 10.0 then
-                            postZ = preZ + addedH + 14.0
-                            S.driverPawn:K2_SetActorLocation(
-                                { X = baseLoc.X, Y = baseLoc.Y, Z = postZ },
-                                false, {}, true)
-                        else
-                            postZ = preZ
+                            if reliable then
+                                local standLoc = S.remoteExtermStandLoc or body.getLoc(S.exterm)
+                                local fromPreZ = preZ + addedH + 10.0
+                                local fromStandZ = standLoc and (standLoc.Z - S.zOffset + 6.0) or fromPreZ
+                                postZ = math.max(fromPreZ, fromStandZ)
+                            else
+                                postZ = preZ + addedH + 14.0
+                            end
+                        end
+                        liftedPos = { X = baseLoc.X, Y = baseLoc.Y, Z = postZ }
+                        if reliable or (addedH or 0.0) > 10.0 then
+                            S.driverPawn:K2_SetActorLocation(liftedPos, false, {}, true)
                         end
                     end
                 end)
+                if reliable then
+                    pcall(function()
+                        local cmc = S.driverPawn.CharacterMovement
+                        if isValidObj(cmc) then
+                            local vel = cmc.Velocity
+                            cmc.Velocity = { X = vel and vel.X or 0.0, Y = vel and vel.Y or 0.0, Z = 0.0 }
+                        end
+                    end)
+                end
                 if S.mode == "attach" then
                     pcall(function()
                         -- 同帧重挂强制刷新 UE5 AttachmentReplication.LocationOffset 到 5.6，确保客机与观战视角全部收到新偏移而非旧 116.0
@@ -4559,10 +4597,23 @@ function M.handleRemoteSkill(pc, skillName, meta)
                         pcall(function() S.driverPawn:ForceNetUpdate() end)
                     end)
                 end
-                util.log("[RPC 握手] 客机 [%s] clientReady 已收到，房主先行放大胶囊体并上抬 Z=%.1f->%.1f (zOffset=%.1f)",
-                    tostring(S.driverDisplayName), preZ, postZ, S.zOffset)
+                local liftedWarp = false
+                -- 协议 111 客机可能对握手后的 Warp 再次上抬，沿用原有复制流程。
+                if reliable and config.syncRemoteSpawnToExterm ~= false and liftedPos
+                    and type(remoteProto) == "number" and remoteProto >= 112 then
+                    liftedWarp = pcall(function()
+                        S.driverPawn["Warp Raccoon to Position Int"](S.driverPawn, liftedPos)
+                    end)
+                    pcall(function() S.driverPawn.SmoothSync:clearBuffer() end)
+                    pcall(function() S.driverPawn.SmoothSync:Teleport() end)
+                    pcall(function() S.driverPawn:FlushNetDormancy() end)
+                    pcall(function() S.driverPawn:ForceNetUpdate() end)
+                end
+                util.log("[RPC 握手] 客机 [%s] clientReady 已收到，房主先行放大胶囊体并上抬 Z=%.1f->%.1f (zOffset=%.1f liftedWarp=%s)",
+                    tostring(S.driverDisplayName), preZ, postZ, S.zOffset, tostring(liftedWarp))
             end
             S.remoteSpawnTarget = nil
+            S.remoteExtermStandLoc = nil
         end
     elseif skillName == "attack" then
         runRemoteSkillWithHint(hint, function() M.skillAttack() end)
@@ -4657,6 +4708,7 @@ local function resetAllMapState()
     S.compatMissionWaitSince = nil
     S.prevDriverLoc, S.prevDriverClock = nil, nil
     S.remoteSpawnTarget = nil
+    S.remoteExtermStandLoc = nil
     exitPreMatchWait(false, true)
     clearPreWaitState()
     netbridge.resetHost()

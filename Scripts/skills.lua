@@ -1990,6 +1990,67 @@ function M.probeDoorsNear(exterm)
     util.log("[DoorProbe] 踢击时附近的门: %s", #found > 0 and table.concat(found, ", ") or "无")
 end
 
+local function computeBallisticVelocity(origin, aimPt, speed, forward, gravity)
+    local dx, dy, dz = aimPt.X - origin.X, aimPt.Y - origin.Y, aimPt.Z - origin.Z
+    local dist3D = math.sqrt(dx * dx + dy * dy + dz * dz)
+    local t = math.max(0.05, math.min(0.85, dist3D / speed))
+    if dist3D < 1.0 then
+        return { X = forward.X * speed, Y = forward.Y * speed, Z = forward.Z * speed }, t, dist3D
+    end
+    local vz = (dz + 0.5 * gravity * t * t) / t
+    return { X = dx / t, Y = dy / t, Z = math.max(-3200.0, math.min(2200.0, vz)) }, t, dist3D
+end
+
+local function getBallisticThrow(exterm, target, currentYaw, driverPawn, speed, gravity)
+    local rawYaw, rawPitch = getAimRotation(exterm, driverPawn, currentYaw or 0.0)
+    local targetLoc
+    if isValidObj(target) then
+        faceTarget(exterm, target, driverPawn)
+        pcall(function() targetLoc = target:K2_GetActorLocation() end)
+        if targetLoc then
+            pcall(function() rawYaw = exterm:K2_GetActorRotation().Yaw end)
+            rawPitch = 0.0
+        end
+    end
+    rawPitch = (rawPitch + 180.0) % 360.0 - 180.0
+    local aimPitch = math.max(-65.0, math.min(45.0, rawPitch))
+    local yawRad, pitchRad = math.rad(rawYaw), math.rad(aimPitch)
+    local fx, fy = math.cos(yawRad), math.sin(yawRad)
+    local cosP, sinP = math.cos(pitchRad), math.sin(pitchRad)
+    local forward = { X = fx * cosP, Y = fy * cosP, Z = sinP }
+
+    local exLoc
+    pcall(function() exLoc = exterm:K2_GetActorLocation() end)
+    if not exLoc then return nil end
+
+    -- 原生道具从手部生成，按角色位置搜索，再移到前方胸口高度释放。
+    local releaseOrigin = { X = exLoc.X + fx * 95.0, Y = exLoc.Y + fy * 95.0, Z = exLoc.Z + 55.0 }
+    if targetLoc then
+        local aimPt = { X = targetLoc.X, Y = targetLoc.Y, Z = targetLoc.Z + 12.0 }
+        local vel, t, dist = computeBallisticVelocity(releaseOrigin, aimPt, speed, forward, gravity)
+        util.log("[TRACE Y] ballistic locked target=%s dist=%.0f originZ=%.1f targetZ=%.1f vel=(%.1f,%.1f,%.1f) t=%.2f",
+            util.shortName(fullNameOf(target) or "Raccoon"), dist, releaseOrigin.Z, aimPt.Z, vel.X, vel.Y, vel.Z, t)
+        return vel, exLoc, releaseOrigin, true
+    end
+
+    local camPivot = { X = exLoc.X, Y = exLoc.Y, Z = exLoc.Z + 95.0 }
+    local aimDist = 850.0
+    if sinP < -0.08 then
+        local floorTargetZ = exLoc.Z - 104.0
+        local dFloor = (floorTargetZ - camPivot.Z) / sinP
+        if dFloor > 150.0 then aimDist = math.max(220.0, math.min(1800.0, dFloor)) end
+    end
+    local aimPt = {
+        X = camPivot.X + forward.X * aimDist,
+        Y = camPivot.Y + forward.Y * aimDist,
+        Z = camPivot.Z + forward.Z * aimDist,
+    }
+    local vel = computeBallisticVelocity(releaseOrigin, aimPt, speed, forward, gravity)
+    util.log("[TRACE Y] ballistic free pitch=%.1f aimDist=%.0f vel=(%.1f,%.1f,%.1f)",
+        aimPitch, aimDist, vel.X, vel.Y, vel.Z)
+    return vel, exLoc, releaseOrigin, false
+end
+
 --- 3. 扔出手里已拿的物品（绝不再自己刷或无限复制）
 function M.throwItem(exterm, driverName, currentYaw, state, driverPawn)
     if not isValidObj(exterm) then
@@ -2023,7 +2084,8 @@ function M.throwItem(exterm, driverName, currentYaw, state, driverPawn)
         sk.throwConeDeg or 38.0,
         110.0,
         driverPawn)
-    if isValidObj(target) then
+    local ballistic = sk.ballisticThrow ~= false
+    if not ballistic and isValidObj(target) then
         faceTarget(exterm, target, driverPawn)
         pcall(function() exterm.CurrentlyTargetedActor = target end)
         util.log("[TRACE Y] calling Server_ThrowItem target=%s dist=%.0f",
@@ -2092,26 +2154,43 @@ function M.throwItem(exterm, driverName, currentYaw, state, driverPawn)
         return ok
     end
 
-    local rawYaw, rawPitch = getAimRotation(exterm, driverPawn, currentYaw or 0.0)
-    local aimYaw = rawYaw
-    if rawPitch > 180.0 then rawPitch = rawPitch - 360.0 end
-    local aimPitch = math.max(-10.0, math.min(35.0, rawPitch + 12.0))
-    local yawRad = math.rad(aimYaw)
-    local pitchRad = math.rad(aimPitch)
-    local cosP = math.cos(pitchRad)
+    local vel, searchOrigin, spawnPos, locked, aimPitch
     local throwSpeed = 1900.0
-    local vel = {
-        X = math.cos(yawRad) * cosP * throwSpeed,
-        Y = math.sin(yawRad) * cosP * throwSpeed,
-        Z = math.max(320.0, math.sin(pitchRad) * throwSpeed + 180.0),
-    }
+    if ballistic then
+        throwSpeed = math.max(1600.0, math.min(4200.0, sk.throwSpeed or 3200.0))
+        local gravity = math.max(500.0, math.min(8000.0, (sk and sk.throwGravity) or 3920.0))
+        vel, searchOrigin, spawnPos, locked = getBallisticThrow(exterm, target, currentYaw, driverPawn, throwSpeed, gravity)
+        if not vel then
+            util.notify("技能失败：无法读取投掷起点")
+            return false
+        end
+    else
+        local rawYaw, rawPitch = getAimRotation(exterm, driverPawn, currentYaw or 0.0)
+        if rawPitch > 180.0 then rawPitch = rawPitch - 360.0 end
+        aimPitch = math.max(-10.0, math.min(35.0, rawPitch + 12.0))
+        local yawRad = math.rad(rawYaw)
+        local pitchRad = math.rad(aimPitch)
+        local cosP = math.cos(pitchRad)
+        local fx, fy = math.cos(yawRad), math.sin(yawRad)
+        vel = {
+            X = fx * cosP * throwSpeed,
+            Y = fy * cosP * throwSpeed,
+            Z = math.max(320.0, math.sin(pitchRad) * throwSpeed + 180.0),
+        }
+        pcall(function() searchOrigin = exterm:K2_GetActorLocation() end)
+        if searchOrigin then
+            spawnPos = {
+                X = searchOrigin.X + fx * 85.0,
+                Y = searchOrigin.Y + fy * 85.0,
+                Z = searchOrigin.Z + 55.0,
+            }
+        end
+    end
 
-    -- 记录投掷前附近已有的物理道具，避免误推地面无关道具
-    local exLoc = nil
-    pcall(function() exLoc = exterm:K2_GetActorLocation() end)
+    -- 记录按键前已有的物理道具，只处理这次投掷新生成的道具。
     local itemClasses = { "BP_PhysicsItem_C", "BP_PhysicsItem_CoOp_C", "BP_PhysicsItem_Roomba_C" }
     local beforeItems = {}
-    if exLoc then
+    if searchOrigin then
         for _, clsName in ipairs(itemClasses) do
             pcall(function()
                 local list = FindAllOf(clsName)
@@ -2133,16 +2212,15 @@ function M.throwItem(exterm, driverName, currentYaw, state, driverPawn)
     end
 
     util.log("[TRACE Y] calling ForceThrowItem_Int vel=(%.1f, %.1f, %.1f) pitch=%.1f",
-        vel.X, vel.Y, vel.Z, aimPitch)
+        vel.X, vel.Y, vel.Z, aimPitch or 0.0)
     local okFwd, errFwd = pcall(function() exterm:ForceThrowItem_Int(true, vel) end)
     if not okFwd then
         util.log("[TRACE Y] ForceThrowItem_Int failed (%s), calling DropCurrentHeldItem", tostring(errFwd))
         okFwd, errFwd = pcall(function() exterm:DropCurrentHeldItem() end)
     end
 
-    -- 兜底：若 ForceThrowItem_Int 忽略了速度参数只是“丢在脚下”，则对刚脱手的新道具补加真实投掷初速度
-    if okFwd and exLoc then
-        local fx, fy = math.cos(yawRad), math.sin(yawRad)
+    -- 新道具脱手后立即校准弹道，旧模式仅在原生初速度过低时补加。
+    if okFwd and searchOrigin then
         for _, clsName in ipairs(itemClasses) do
             pcall(function()
                 local list = FindAllOf(clsName)
@@ -2153,31 +2231,55 @@ function M.throwItem(exterm, driverName, currentYaw, state, driverPawn)
                         if fn and not beforeItems[fn] then
                             local okPos, pos = pcall(function() return it:K2_GetActorLocation() end)
                             if okPos and pos then
-                                local dx, dy, dz = pos.X - exLoc.X, pos.Y - exLoc.Y, pos.Z - exLoc.Z
+                                local dx, dy, dz = pos.X - searchOrigin.X, pos.Y - searchOrigin.Y, pos.Z - searchOrigin.Z
                                 local d = math.sqrt(dx * dx + dy * dy + dz * dz)
                                 if d <= 320.0 then
                                     local root = nil
                                     pcall(function() root = it:K2_GetRootComponent() end)
                                     if isValidObj(root) then
-                                        local curSpd = 0.0
-                                        pcall(function()
-                                            local lv = root:GetPhysicsLinearVelocity(FName("None"))
-                                            if lv then
-                                                curSpd = math.sqrt(lv.X * lv.X + lv.Y * lv.Y + lv.Z * lv.Z)
+                                        -- 同一道具若出现在多个类的搜索结果中，只处理一次。
+                                        beforeItems[fn] = true
+                                        if sk.throwIgnoreSelfCollision ~= false then
+                                            pcall(function() root:IgnoreActorWhenMoving(exterm, true) end)
+                                            local hasDriver = isValidObj(driverPawn)
+                                            if hasDriver then pcall(function() root:IgnoreActorWhenMoving(driverPawn, true) end) end
+
+                                            local mesh
+                                            pcall(function() mesh = it.StaticMesh end)
+                                            if isValidObj(mesh) and fullNameOf(mesh) ~= fullNameOf(root) then
+                                                pcall(function() mesh:IgnoreActorWhenMoving(exterm, true) end)
+                                                if hasDriver then pcall(function() mesh:IgnoreActorWhenMoving(driverPawn, true) end) end
                                             end
-                                        end)
-                                        if curSpd < 450.0 then
+                                        end
+
+                                        local curSpd = 0.0
+                                        if not ballistic then
                                             pcall(function()
-                                                it:K2_SetActorLocation({
-                                                    X = exLoc.X + fx * 85.0,
-                                                    Y = exLoc.Y + fy * 85.0,
-                                                    Z = exLoc.Z + 55.0,
-                                                }, false, {}, true)
+                                                local lv = root:GetPhysicsLinearVelocity(FName("None"))
+                                                if lv then
+                                                    curSpd = math.sqrt(lv.X * lv.X + lv.Y * lv.Y + lv.Z * lv.Z)
+                                                end
                                             end)
-                                            pcall(function() root:SetSimulatePhysics(true) end)
-                                            pcall(function() root:SetPhysicsLinearVelocity(vel, false, FName("None")) end)
-                                            util.log("[TRACE Y] 已对脱手道具 %s 补加投掷初速度 (原速 %.0f -> %.0f)",
-                                                util.shortName(fn), curSpd, throwSpeed)
+                                        end
+                                        if ballistic or curSpd < 450.0 then
+                                            local okMove, moved = pcall(function()
+                                                return it:K2_SetActorLocation(spawnPos, false, {}, true)
+                                            end)
+                                            local okSim = pcall(function() root:SetSimulatePhysics(true) end)
+                                            local okVel = pcall(function() root:SetAllPhysicsLinearVelocity(vel, false) end)
+                                            if not okVel then
+                                                okVel = pcall(function() root:SetPhysicsLinearVelocity(vel, false, FName("None")) end)
+                                            end
+                                            if not (okMove and moved and okSim and okVel) then
+                                                util.log("[TRACE Y] 脱手道具 %s 校准未完成 (relocated=%s sim=%s velocity=%s)",
+                                                    util.shortName(fn), tostring(okMove and moved), tostring(okSim), tostring(okVel))
+                                            elseif ballistic then
+                                                util.log("[TRACE Y] 已对脱手道具 %s 校准弹道起点与初速度 (pos=(%.1f,%.1f,%.1f) vel=(%.1f,%.1f,%.1f))",
+                                                    util.shortName(fn), spawnPos.X, spawnPos.Y, spawnPos.Z, vel.X, vel.Y, vel.Z)
+                                            else
+                                                util.log("[TRACE Y] 已对脱手道具 %s 补加投掷初速度 (原速 %.0f -> %.0f)",
+                                                    util.shortName(fn), curSpd, throwSpeed)
+                                            end
                                         end
                                     end
                                 end
@@ -2196,7 +2298,7 @@ function M.throwItem(exterm, driverName, currentYaw, state, driverPawn)
         local after = M.getHandState(exterm)
         util.log("[TRACE Y] after throw: hasMesh=%s meshName=%s isVis=%s throwing=%s",
             tostring(after.hasMesh), tostring(after.meshName), tostring(after.isVis), tostring(after.throwing))
-        if config.fixHeldItemDesync ~= false then
+        if ballistic or config.fixHeldItemDesync ~= false then
             pcall(function() exterm.Throwing = false end)
             clearHeldItemVisualAndState(exterm)
             pcall(function() exterm:FlushNetDormancy() end)
@@ -2205,7 +2307,13 @@ function M.throwItem(exterm, driverName, currentYaw, state, driverPawn)
             clearHeldItemVisualAndState(exterm)
         end
     end
-    util.notify(string.format("向前投掷物品: %s", okFwd and "已触发" or ("失败:" .. tostring(errFwd))))
+    if locked then
+        util.notify(string.format("灭杀员扔道具砸 %s (距离 %.0f): %s",
+            util.shortName(fullNameOf(target) or "Raccoon"), dist or 0,
+            okFwd and "已投出" or ("失败:" .. tostring(errFwd))))
+    else
+        util.notify(string.format("向前投掷物品: %s", okFwd and "已触发" or ("失败:" .. tostring(errFwd))))
+    end
     return okFwd
 end
 

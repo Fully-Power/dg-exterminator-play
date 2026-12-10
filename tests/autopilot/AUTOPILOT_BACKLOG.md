@@ -10,16 +10,16 @@
 
 | 门禁项 | 当前值 | 说明 |
 | --- | --- | --- |
-| `HUMAN_PLAYTEST_GATE` | **`PAUSED_FOR_PLAYTEST`** | `v1.3.5` 待人类实机试玩并确认「已试玩」；期间暂停新功能，仅允许修 Bug、债务轮与独立审查 |
-| `VERSIONS_SINCE_LAST_REVIEW` | `0 / 3` | `v1.3.4` 与 `v1.3.5` 均已做独立 Codex `-Mode Review`；满 3 版（`v1.3.8`）或协议大改时强制再审 |
+| `HUMAN_PLAYTEST_GATE` | **`PAUSED_FOR_PLAYTEST`** | `v1.3.6`（`dev`）待人类确认是否推 `master` 并实机试玩；期间暂停新功能，仅允许修 Bug、债务轮与独立审查 |
+| `VERSIONS_SINCE_LAST_REVIEW` | `0 / 3` | `v1.3.4`、`v1.3.5` 与 `v1.3.6` 均已做独立 Codex `-Mode Review`；满 3 版（`v1.3.9`）或协议大改时强制再审 |
 | `CONSECUTIVE_SKIP_OR_FAIL` | `0 / 3` | 每次 `SKIP_BUSY` / `READONLY` / `FAIL` 须写入 `LAST_RUN_LOG`；连续 3 次向人类告警 |
-| `PROTOCOL_AUDIT` | `DONE (proto=111)` | `v1.2.2`（码 `7`）与 `v1.3.1`（`isBossRelay`）历史未升协议号，已在 `v1.3.4` 补升至 `111`，与旧 `proto=110` 隔离 |
+| `PROTOCOL_AUDIT` | `DONE (proto=112)` | `v1.3.6` 扩展 `clientReady -> hostLiftWarp` 握手契约并递增 `protocolVersion` 至 `112`，房主仅对 `remoteProto>=112` 补发上抬 Warp |
 
 ---
 
 ## 1. CURRENT_TASK
 
-- **状态**：`PAUSED_FOR_PLAYTEST`（当前主干 `dev` 为 `v1.3.5` / `proto=111`，等待人类完成联机试玩反馈；PC1 Steam 已同步 `v1.3.5`）。
+- **状态**：`PAUSED_FOR_PLAYTEST`（`dev` 主干已推进至 `v1.3.6` / `proto=112` 修复 Match 3 真机 3 项 P1；`master` 与 PC1 Steam 仍保持 `v1.3.5` 未触碰，待人类确认后决定是否发版）。
 - **无人值守下一优先项**（闸门未解除前严禁开启新功能）：
   1. 若 PC2 3090 `qa-reports` 报 `FAIL` 或人类报新 Bug → 优先修复；
   2. 否则执行技术债务轮 **`D01`**（拆分 `puppet.lua` 4,957 行，零行为变更 + 独立 3× 回归 + Codex Review）。
@@ -28,12 +28,14 @@
 
 ## 2. PLAYTEST_RECOMMENDATIONS（仅保留最新 1–2 条）
 
-- **`master` / `dev` (`v1.3.5`)** | 日期：`2026-12-10` | 协议：`proto=111` | 状态：**`好友联机试玩中（待反馈）`**
-  - **发布状态**：已按人类明确指示推送至 Gitee `master`（`latest.json` + `dist/scripts_latest.zip`，224.2 KB，28 脚本，公网免登录回拉 SHA-256 校验通过）；好友双击 `一键安装更新灭杀员Mod.bat` 即可更新。
-  - **相较 `v1.00` 主要改动**：包含 `v1.1.0–v1.3.3` 全部功能（防崩自检、M5 遥测 CSV、120ms 客机手感、狩猎感官与青色余波、等待期 1–4 战术视角、`C` 键布捕鼠夹、单/双 Boss 图 1vN、常规图特色适配、1v2/1v3 动态平衡）及 Match 1–2 真机修复（屏蔽灭杀员端“你是仅存的”、独立方向弧防 `DeAggro` 清除、拾取弯腰动画、关灯静步、原生 `V` 轮盘 8 槽中文适配 + 左键确认、大厅 `0 -> 4/5` 免存档直通单/双 Boss 图、`H/G` 改用原生 `OC_LaunchCharacter_Int` 联机击飞客机浣熊）。
-  - **建议实测清单**：① `V` 轮盘左键点选全部 8 动作与中心取消；② `H` 踢击客机浣熊是否正常飞出；③ `C` 键布捕鼠夹、`Q` 拾取动画、`T` 关灯静步与青色追迹弧；④ 大厅 `0 -> 4/5` 直通 `Map_Hideout_02` 与 `Map_Hideout_1B` 体验单/双 Boss 流程。
-  - **验证数据**：`verify_v135_wheel_and_kick.ps1` 3 轮独立双开 12/12 PASS（客机与房主端实测瞬时水平初速 `850 cm/s`）、独立 Codex Review 0 Blocker/High、0 Lua 异常、0 新增 `.dmp`。
-  - **待人类确认**：试玩后请反馈是否将本项标为「已试玩」，并拍板 `config.skills.kickStunSec` 保持 `0.0`（纯击飞）还是改为 `0.8–1.2s` 短暂击晕。
+- **`dev` (`v1.3.6`, Tag `v1.3.6-beta`)** | 日期：`2026-12-10` | 协议：`proto=112` | 状态：**`待人类确认是否推 master 联机更新`**
+  - **修复清单（对应 Match 3 四人局 `Map_School_02` 实测反馈）**：
+    1. **雪天学校客机开局半身陷地**：握手期锁速 + 房主对 `proto>=112` 补发可靠上抬 Warp（`reliableClientCapLift=true`），实测 `0.04~0.08s` 精准站立 `myZ=236.5/exZ=242.0`。
+    2. **灭杀员瞄准浣熊投掷打不到**：改用实测游戏重力 `3920 cm/s²` + 前置 `95cm` 胸口出球 + 忽略自身碰撞（`skills.ballisticThrow=true`），实测 3.5m/6m/12m 无锁自由投掷均直接击倒浣熊。
+    3. **客机前进居中但按左右人物偏离屏幕中心**：接管期关闭原生 `SpringArm` 延迟并阈值守卫偏移/朝向（`lockCameraCenter=true`），客机忽略邻键 `U` 防误解左键屏蔽并自动补锁，横移偏移实测 `<=0.5cm`。
+  - **验证数据**：独立 Codex Review 1 Blocker + 4 Medium 均已闭环修复；`Map_Farm_01` 黄金烟雾 14/14 PASS + `9Z_SteamDirUntouched` PASS；`Map_School_02` 多轮独立实测 0 Lua 异常、0 `.dmp`。
+
+- **`master` (`v1.3.5`)** | 日期：`2026-12-10` | 协议：`proto=111` | 状态：**`好友联机试玩版（已发现上述 3 项 P1，建议更新至 v1.3.6）`**
 
 ---
 
@@ -43,6 +45,7 @@
 - **`D01` 拆分 `Scripts/puppet.lua`（当前 4,957 行）**：将高内聚子块（如室内相机与碰撞忽略、AI 复活守卫、RPC 技能分发）抽离为独立子模块，保持零行为变更，配套独立 3× 黄金烟雾 + Codex `-Mode Review`。
 - **`D02` 拆分 `Scripts/client.lua`（当前 2,984 行）与开关审计**：梳理并精简 `client.lua` 职责边界，审计 `config.lua` 是否存在已废弃/冗余开关并列清单供人类确认。
 - **`D03` 自动化测试有效性审查**：盘点 `tests/verify_v13*.ps1`，清查强设状态探针与单轮冒充多轮的问题，统一对齐“独立 3 次 PASS”红线。
+- **`D04` 替换历史动作锁宽泛子串反射扫描**（`v1.3.6` Codex Review 检出）：将 `puppet.lua:setDriverActionLocked` 与 `client.lua:setLocalActionLocked` 中历史遗留的 `ForEachProperty` 子串匹配改为显式白名单属性表，彻底对齐红线 #5。
 
 ### B. 新功能队列（须待 `HUMAN_PLAYTEST_GATE` 解除后启动，新实验开关默认 `false`）
 - **`T10` 局间连打派对流打磨**：在 `lobbyflow.lua` 纯数据 `sessionPref` 维护连打场次与个人胜场/抓捕/逃脱统计，提供默认 `false` 的可选“防连庄保底轮换”开关（与纯随机并存）及 `dgex scoreboard`。
@@ -76,6 +79,7 @@
 | `v1.3.3-beta` (`dev`) | `110` | 2026-12-10 | `balance.lua` 1v2/1v3 动态平衡曲线与剩 1 自由浣熊尾盘收敛（后续调参冻结） |
 | `v1.3.4-beta` (`dev`) | `111` | 2026-12-10 | Match 1 实测 6 项修复 + `emotewheel.lua` 原生 `V` 轮盘 + `C` 键布夹 + 大厅 Boss 直通 |
 | `v1.3.5` (`master` / `dev`) | `111` | 2026-12-10 | Match 2 修复：`V` 轮盘左键确认/死区取消 + `H/G` 原生 `OC_LaunchCharacter_Int` 客机击飞（已推好友试玩） |
+| `v1.3.6-beta` (`dev`) | `112` | 2026-12-10 | Match 3 修复：`Map_School_02` 可靠上抬 Warp 防陷地、`3920g` 弹道投掷+防自撞、镜头居中锁与防客机误按 `U` 解锁左键 |
 
 ---
 
@@ -98,3 +102,4 @@
 | `2026-12-10 21:05` | `CHORE` | 文档瘦身与治理加固：归档 `ITERATION_LOG` (`v0.69–v1.3.3`) 与 `V110` 台账、瘦身 `HANDOFF` / `BACKLOG`、锁定 Playbook 第 2 节、启用人工试玩闸门（`PAUSED_FOR_PLAYTEST`）与债务轮队列 |
 | `2026-12-10 21:45` | `RELEASE` | 经人类明确批准将 `v1.3.5` (`proto=111`, 28 脚本) 发布至 Gitee `master`（`dist/scripts_latest.zip` + `latest.json`）供好友联机试玩，安装器 5/5 沙盒与公网免登录 SHA-256 回拉校验通过 |
 | `2026-12-10 22:55` | `TOOL` | 在 `installer_template.bat` 新增 `[4]` 一键热采集诊断日志（打包 `diag_summary.txt` + `UE4SS.log` + 遥测 CSV + `mods.txt` 到桌面并自动复制文件到剪贴板/打开选中，6/6 沙盒与锁文件实测 PASS），重生成 `一键安装更新灭杀员Mod.bat` |
+| `2026-12-10 23:58` | `PASS` | `v1.3.6` (`proto=112`) 修复 Match 3 四人局 3 项 P1（`Map_School_02` 客机陷地、`3920g` 弹道投掷与自撞、高速横移偏心与客机 `U` 键误解左键屏蔽）；Codex Review 闭环 + 黄金烟雾 14/14 PASS + `Map_School_02` 多轮实测全中，推 `dev` (`v1.3.6-beta`)，Steam 目录未触碰 |

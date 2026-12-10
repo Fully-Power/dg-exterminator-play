@@ -44,3 +44,10 @@
 - 审查与验证：独立 Codex `-Mode Review` 无 Blocker/High；`verify_v135_wheel_and_kick.ps1` 3 轮独立双开 12/12 PASS（主/客机 `V` 轮盘左键选空槽 5 与死区取消、0 误挥，`OC_LaunchCharacter_Int` 在客机与房主端实测瞬时水平初速均达 `850 cm/s`，0 Lua 异常，0 新增 `.dmp`）；推送 `dev` (`v1.3.5-beta`)。
 - 证据：`tests/evidence/v1.3.5/v135_wheel_and_kick_20261210_182206/REPORT.md`
 - 好友发布（2026-12-10 21:45）：经人类明确确认，通过 `publish_gitee.ps1` 将 `v1.3.5`（28 脚本，224.2 KB，`SHA-256=E453E20D...051EA8`）发布至 `master`（`dist/scripts_latest.zip` + `latest.json`），安装器 5/5 沙盒通过且公网免登录回拉校验一致。
+
+## v1.3.6 (proto=112) — 2026-12-10 Match 3 四人联机实测 3 项 P1 修复
+- 主题：修复 4 人局 `Map_School_02` 真机实测 3 项 P1（客机灭杀员开局半身陷地走不动；瞄准浣熊投掷打不到；前进居中但按左右人物偏离屏幕中心），协议号 `111 -> 112`（保留对旧 `proto=111` 客/主兼容）。
+- 根因（已证实）：① `clientReady` 握手期客机未锁速且房主未重发上抬 `Warp`，同帧重挂 `RelZ=5.6` 延迟 `1.07s` 期间小胶囊走上台阶触发误判 `alreadyLifted=true` 导致在 `myZ=203.9`（低 `32.5cm`）放大胶囊陷地；② 自由投掷强加 `+12°` 抬头与 `vel.Z>=320` 全程高飞 18m，原版 AI `Server_ThrowItem` 存在 `+50cm` 过顶与 `±40cm` 散射，且游戏实测物理重力为 `3920 cm/s²`（4 倍标准重力），长柄物在帧 0 腰侧 `RightHandNull` 脱手会自撞灭杀员；③ 客机误触邻键 `U` 触发 `puppet.detach` 无条件 `inputblock.restore()`，且 `SpringArm` 原生 `CameraLag`（高速 `825–1211 cm/s` 横移滞后 `25–55cm`）及 `RelativeLocation`/`SocketOffset`/`bOrientRotationToMovement` 缺少每帧阈值守卫。
+- 改动：`Scripts/{config,main,exterm_body,puppet,client,skills}.lua`，`tests/{DualAutoQA/Scripts/main.lua,verify_v136_live_bugs.ps1}`；新增开关 `reliableClientCapLift=true`、`skills.ballisticThrow=true`、`skills.throwSpeed=3200.0`、`skills.throwGravity=3920.0`、`skills.throwIgnoreSelfCollision=true`、`lockCameraCenter=true`。
+- 审查与验证：独立 Codex `-Mode Review` 捕获 1 项 Blocker（握手期灭杀员失效跳过 `MaxWalkSpeed` 恢复）与 4 项边界问题并全部修复；黄金烟雾 `Map_Farm_01` 14/14 PASS + `9Z_SteamDirUntouched` PASS；`verify_v136_live_bugs.ps1` 在 `Map_School_02` 累计多轮独立实测确认 `hostLiftWarp` `0.04~0.08s` 精准站立 `myZ=236.5/exZ=242.0`、3.5m/6m（`SM_crutch_001`）/12m 无锁自由投掷全数直接击倒、横移偏心 `<=0.5cm` 与污染自愈、`U`/`stop` 后左键保持锁定，0 Lua 异常，0 新增 `.dmp`；推送 `dev` (`v1.3.6-beta`)。
+- 证据：`tests/evidence/v1.3.6/v136_smoke_final_20261210_234934/GOLDEN_SMOKE_REPORT.md`、`tests/v136_live_bugs_20261210_235458/summary.txt`、`tests/v136_live_bugs_20261210_232837/round_1/client_shot_ScreenShot00000.png`
