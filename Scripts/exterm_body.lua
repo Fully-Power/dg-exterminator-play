@@ -12,6 +12,33 @@ local function isValidObj(obj)
 end
 M.isValidObj = isValidObj
 
+function M.setDriverMeshFootstepMuted(driverPawn, muted, savedBox)
+    if _G.DGEX_MAP_LOADING or not savedBox then return end
+    local hf = config.huntFeel or {}
+    if muted then
+        if hf.enabled == false or hf.stealthQuietFootsteps == false then return end
+    elseif savedBox.savedAnimTickOpt == nil then
+        return
+    end
+    if not isValidObj(driverPawn) then return end
+
+    pcall(function()
+        local mesh = driverPawn.Mesh
+        if not isValidObj(mesh) then return end
+        if muted then
+            if savedBox.savedAnimTickOpt == nil then
+                local original = mesh.VisibilityBasedAnimTickOption
+                if type(original) ~= "number" then return end
+                savedBox.savedAnimTickOpt = original
+            end
+            mesh.VisibilityBasedAnimTickOption = 4 -- UE 5.8: OnlyTickPoseWhenRendered
+        else
+            mesh.VisibilityBasedAnimTickOption = savedBox.savedAnimTickOpt
+            savedBox.savedAnimTickOpt = nil
+        end
+    end)
+end
+
 function M.ticksToSec(ticks)
     return (ticks or 0) * (config.syncIntervalMs or 16) / 1000.0
 end

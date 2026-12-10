@@ -13,6 +13,11 @@ local M = {}
 local ctx, S
 local sessionPref
 
+local LOBBY_BOSS_SHORTCUTS = {
+    [4] = { map = "Map_Hideout_02", label = "单Boss关 Belly of the Beast (Hideout_02)" },
+    [5] = { map = "Map_Hideout_1B", label = "双Boss关 Operation: Jimothy (Hideout_1B)" },
+}
+
 function M.init(context)
     ctx = context
     S = context.S
@@ -22,6 +27,9 @@ function M.init(context)
         pickedPlayerName = nil, -- 跨图按规范化玩家名匹配
         pickedIsHost = nil,
         fromLobby = false,
+        pendingBossMissionInit = nil,
+        pendingBossInitRetries = 0,
+        pendingBossAutoDefaultedMode = false,
     }
 end
 
@@ -247,12 +255,19 @@ local function isMissionSelectUIOpen(pc)
     return open
 end
 
+local function withLobbyBossShortcut(text)
+    if config.lobbyBossShortcut ~= false and M.isLobbyMapName(M.getCurrentWorldMapName()) then
+        return text .. " | Boss直通:[4]单Boss [5]双Boss"
+    end
+    return text
+end
+
 local function showLobbyModePrompt()
     local text = string.format(
         "[选任务顺便选玩法] 当前:%s | [1]随机1vN  [2]指定灭杀员  [3]原版合作",
         M.getSessionModeSummary()
     )
-    hud.show(text, 5.5)
+    hud.show(withLobbyBossShortcut(text), 5.5)
 end
 
 local function showPostMapSelectPrompt()
@@ -260,7 +275,7 @@ local function showPostMapSelectPrompt()
         "[已选定地图！请按 1/2/3 选本局玩法再进地洞] 当前:%s | [1]随机1vN  [2]指定灭杀员  [3]原版合作",
         M.getSessionModeSummary()
     )
-    hud.show(text, 5.5)
+    hud.show(withLobbyBossShortcut(text), 5.5)
 end
 
 function M.showModePrompt()
@@ -289,7 +304,7 @@ function M.showPlayerPickPrompt(players)
 end
 
 function M.openModeMenu()
-    if S.mapLoading or compatcheck.isDegraded() then return end
+    if S.mapLoading or _G.DGEX_MAP_LOADING or compatcheck.isDegraded() then return end
     local pc = util.findLocalPC()
     if not isValidObj(pc) then return end
     local mapName = M.getCurrentWorldMapName()
@@ -334,8 +349,134 @@ function M.toggleEmoteMenu()
     end
 end
 
+local function clearPendingBossMission(rollbackMode)
+    if rollbackMode and sessionPref.pendingBossAutoDefaultedMode then
+        sessionPref.mode = nil
+        sessionPref.fromLobby = false
+    end
+    sessionPref.pendingBossMissionInit = nil
+    sessionPref.pendingBossInitRetries = 0
+    sessionPref.pendingBossAutoDefaultedMode = false
+    S.lobbyBossRequestedUntil = nil
+end
+
+function M.launchBossMapFromLobby(target)
+    if config.lobbyBossShortcut == false or S.mapLoading or _G.DGEX_MAP_LOADING then return false end
+
+    local mapName = M.getCurrentWorldMapName()
+    if not M.isLobbyMapName(mapName) then
+        util.notify("请在大厅中使用 Boss 直通功能")
+        return false
+    end
+    if not ctx.isHostAuthority() then
+        util.notify("仅房主可以启动 Boss 直通")
+        return false
+    end
+
+    local alias = string.lower(tostring(target or "")):gsub("^map_", "")
+    local key = tonumber(alias)
+    if alias == "1" or alias == "hideout_02" then key = 4 end
+    if alias == "2" or alias == "hideout_1b" then key = 5 end
+    local entry = key and LOBBY_BOSS_SHORTCUTS[key]
+    if not entry then
+        util.notify("用法：dgex bossmap <1|2|hideout_02|hideout_1b>")
+        return false
+    end
+
+    if sessionPref.pendingBossMissionInit then
+        if os.clock() < (S.lobbyBossRequestedUntil or 0) then
+            util.notify("Boss 直通已启动，请等待换图")
+            return false
+        end
+        clearPendingBossMission(true)
+    end
+    local gs = ctx.getActiveWorldGameState(true)
+    if not isValidObj(gs) then
+        util.notify("大厅尚未就绪，请稍后重试 Boss 直通")
+        return false
+    end
+
+    local autoDefaultedMode = (sessionPref.mode == nil)
+    if autoDefaultedMode then
+        sessionPref.mode = "random"
+        sessionPref.fromLobby = true
+    end
+    sessionPref.pendingBossMissionInit = entry.map
+    sessionPref.pendingBossAutoDefaultedMode = autoDefaultedMode
+    -- 原生发车与换图预警可能不同步，短暂保留从当前大厅出发的请求。
+    S.lobbyBossRequestedUntil = os.clock() + 12.0
+    local oldMenu, oldWait = S.menuState, S.lobbyPostSelectWaitMode
+    S.menuState = nil
+    S.lobbyPostSelectWaitMode = false
+    util.log("[LobbyBoss] 启动免存档直通: map=%s mode=%s", entry.map, tostring(sessionPref.mode))
+    hud.show("[Boss直通] 正在进入 " .. entry.label .. "（不改存档）...", 4.0)
+
+    local ok, result = pcall(function() return gs:ServerAdvanceToNextMap_Int(entry.map) end)
+    if not ok or result == false then
+        clearPendingBossMission(true)
+        if not S.mapLoading and not _G.DGEX_MAP_LOADING then
+            S.menuState, S.lobbyPostSelectWaitMode = oldMenu, oldWait
+            util.notify("Boss 直通启动失败，请稍后重试")
+        end
+        util.log("[LobbyBoss] 直通启动失败: map=%s err=%s", entry.map, tostring(result))
+        return false
+    end
+    return true
+end
+
+function M.tryInitPendingBossMission(mapName)
+    local targetMap = sessionPref.pendingBossMissionInit
+    if not targetMap or S.mapLoading or _G.DGEX_MAP_LOADING then return false end
+    local inLobby = M.isLobbyMapName(mapName)
+    if config.lobbyBossShortcut == false or M.isMainMenuMapName(mapName) then
+        clearPendingBossMission(inLobby)
+        return false
+    end
+    if inLobby then
+        if os.clock() >= (S.lobbyBossRequestedUntil or 0) then clearPendingBossMission(true) end
+        return false
+    end
+    if not mapName or not string.lower(mapName):find(string.lower(targetMap), 1, true)
+        or not ctx.isHostAuthority() then
+        return false
+    end
+
+    local gs = ctx.getActiveWorldGameState(true)
+    if not isValidObj(gs) then return false end
+    local okLoad, errLoad = pcall(function() gs:GameStateDebugID_Int("LoadMapMission") end)
+    if not okLoad then
+        sessionPref.pendingBossInitRetries = sessionPref.pendingBossInitRetries + 1
+        if sessionPref.pendingBossInitRetries >= 3 then
+            util.log("[LobbyBoss] 警告：进图加载任务连续失败 3 次，已停止重试: map=%s err=%s",
+                targetMap, tostring(errLoad))
+            clearPendingBossMission(false)
+        end
+        return false
+    end
+    clearPendingBossMission(false)
+    if targetMap == LOBBY_BOSS_SHORTCUTS[5].map and not _G.DGEX_MAP_LOADING then
+        local added = false
+        pcall(function() added = (gs.AddedStartingMissionStates == true) end)
+        if not added then
+            local okState, errState = pcall(function()
+                gs.AddedStartingMissionStates = true
+                gs:AddMissionState_Int("DynamiteHeist", nil)
+            end)
+            if not okState then
+                pcall(function() gs.AddedStartingMissionStates = false end)
+                util.log("[LobbyBoss] 初始化 DynamiteHeist 失败: %s", tostring(errState))
+            end
+        end
+    end
+    util.log("[LobbyBoss] 进图自动加载任务完成: map=%s ok=%s err=%s",
+        targetMap, tostring(okLoad), tostring(errLoad))
+    return true
+end
+
 function M.handleNumberKey(num)
-    if type(num) ~= "number" or num < 1 or num > 8 then return false end
+    if S.mapLoading or _G.DGEX_MAP_LOADING or type(num) ~= "number" or num < 1 or num > 8 then
+        return false
+    end
 
     -- 选任务面板打开时，玩法菜单优先接收数字键。
     local missionMenuHasPriority = S.lobbyMissionUiOpen and (S.menuState == "mode" or S.menuState == "pickPlayer")
@@ -349,6 +490,11 @@ function M.handleNumberKey(num)
     if S.menuState == "mode" then
         local mapName = M.getCurrentWorldMapName()
         local inMission = M.isMissionMapName(mapName) and not S.lobbyMissionUiOpen and not S.active
+        if not inMission and M.isLobbyMapName(mapName) and LOBBY_BOSS_SHORTCUTS[num]
+            and config.lobbyBossShortcut ~= false then
+            M.launchBossMapFromLobby(num)
+            return true
+        end
         local players = inMission and ctx.listPlayers() or listSelectablePlayers()
         if num == 1 then
             if config.rememberRoundMode ~= false or not inMission then

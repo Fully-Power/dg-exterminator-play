@@ -241,6 +241,7 @@ local cachedAttackMontage = nil
 local cachedKickMontage = nil
 local kickAnimFallbackSeq = 0
 local cachedThrowMontage = nil
+local cachedPickupMontage = nil
 local montageByName = {}
 local montagesLogged = false
 local doorFuncLogged = {}
@@ -263,6 +264,7 @@ function M.resetCache()
     cachedKickMontage = nil
     kickAnimFallbackSeq = kickAnimFallbackSeq + 1
     cachedThrowMontage = nil
+    cachedPickupMontage = nil
     montageByName = {}
     montagesLogged = false
     doorFuncLogged = {}
@@ -334,6 +336,8 @@ local function findCachedAttackMontage()
                     local lo = string.lower(mName)
                     if lo:find("exterm", 1, true) then
                         extermMontages[#extermMontages + 1] = mName
+                        byName[mName] = m
+                    elseif mName == "Anim_Take_From_Floor1_Montage" then
                         byName[mName] = m
                     end
                 end
@@ -1016,7 +1020,30 @@ local function notifyDriverFeedback(driverPawn, msg)
     util.notify(msg)
 end
 
+local function resolvePickupMontage()
+    if _G.DGEX_MAP_LOADING then return nil end
+    if isValidObj(cachedPickupMontage) then return cachedPickupMontage end
+
+    local montage = montageByName["Anim_Take_From_Floor1_Montage"]
+    if not isValidObj(montage) then
+        local base = "/Game/AssetPacks/GenericNPCAnimPack/Animations/"
+        for _, name in ipairs({ "Anim_Take_From_Floor1_Montage", "Anim_Take_From_Floor1-trap_Montage" }) do
+            local path = base .. name .. "." .. name
+            pcall(function() montage = StaticFindObject(path) end)
+            if not isValidObj(montage) and type(LoadAsset) == "function" then
+                pcall(function() montage = LoadAsset(path) end)
+            end
+            if isValidObj(montage) then break end
+        end
+    end
+    if isValidObj(montage) then
+        cachedPickupMontage = montage
+        return montage
+    end
+end
+
 local function confirmItemPickup(exterm, state, syncNet)
+    if _G.DGEX_MAP_LOADING then return end
     if state then
         state.holdingItem = true
         state.throwConsumed = false
@@ -1031,6 +1058,13 @@ local function confirmItemPickup(exterm, state, syncNet)
     if syncNet then
         pcall(function() exterm:FlushNetDormancy() end)
         pcall(function() exterm:ForceNetUpdate() end)
+    end
+    if syncNet and config.pickupPlayAnimation ~= false and isValidObj(exterm) then
+        local pm = resolvePickupMontage()
+        if isValidObj(pm) then
+            local okAnim, viaAnim = playSyncedMontage(exterm, pm, 1.45)
+            util.log("[PickupAnim] ok=%s via=%s rate=1.45", tostring(okAnim), tostring(viaAnim))
+        end
     end
 end
 
@@ -2198,9 +2232,69 @@ function M.isFlashlightDesiredHidden(exterm)
     return rec ~= nil and rec.hidden == true
 end
 
+local function setNinjaSocks(exterm, quiet, rec)
+    local ok, applied = pcall(function()
+        local mesh = exterm.Mesh
+        if not isValidObj(mesh) then return false end
+        local anim = mesh:GetAnimInstance()
+        if not isValidObj(anim) then return false end
+        if rec and rec.savedNinjaSocks == nil then
+            local original = anim.ninjaSocks
+            if type(original) == "boolean" then rec.savedNinjaSocks = original end
+        end
+        local enabled = quiet or (rec ~= nil and rec.savedNinjaSocks == true)
+        anim.ninjaSocks = enabled
+        return enabled
+    end)
+    return ok and applied == true
+end
+
+function M.applyStealthFootstepState(exterm, quiet)
+    if _G.DGEX_MAP_LOADING then return end
+    local hf = config.huntFeel or {}
+    if hf.enabled == false or hf.stealthQuietFootsteps == false then return end
+
+    local exFull = fullNameOf(exterm)
+    if not exFull then return end
+    local rec = flashlightStateByExterm[exFull]
+    if not rec then
+        rec = { hidden = quiet == true }
+        flashlightStateByExterm[exFull] = rec
+    end
+    quiet = quiet == true
+    if rec.savedFootstepShake == nil then
+        local ok, curShake = pcall(function() return exterm.FootstepShakeMaxScale end)
+        if ok and type(curShake) == "number" then
+            rec.savedFootstepShake = curShake
+        end
+    end
+    local shakeScale = quiet and 0.0 or (rec.savedFootstepShake or 1.0)
+    pcall(function() exterm.FootstepShakeMaxScale = shakeScale end)
+    local ninjaSocks = setNinjaSocks(exterm, quiet, rec)
+    if rec.lastStealthFootstepState ~= quiet then
+        rec.lastStealthFootstepState = quiet
+        util.log("[HuntFeel][Footsteps] quiet=%s ninjaSocks=%s shakeScale=%.2f",
+            tostring(quiet), tostring(ninjaSocks), shakeScale)
+    end
+end
+
+function M.restoreStealthFootstepState(exterm)
+    if _G.DGEX_MAP_LOADING then return end
+    local exFull = fullNameOf(exterm)
+    local rec = exFull and flashlightStateByExterm[exFull]
+    if not rec or rec.lastStealthFootstepState == nil then return end
+
+    setNinjaSocks(exterm, rec.savedNinjaSocks == true)
+    pcall(function() exterm.FootstepShakeMaxScale = rec.savedFootstepShake or 1.0 end)
+    rec.savedNinjaSocks = nil
+    rec.savedFootstepShake = nil
+    rec.lastStealthFootstepState = nil
+end
+
 function M.applyFlashlightVisual(exterm, hidden)
-    if not isValidObj(exterm) then return false end
+    if _G.DGEX_MAP_LOADING or not isValidObj(exterm) then return false end
     local hide = (hidden == true)
+    M.applyStealthFootstepState(exterm, hide)
     if config.syncFlashlightVisual == false then
         return pcall(function() exterm:HideUnhideFlashlight(hide) end)
     end

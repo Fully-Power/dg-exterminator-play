@@ -5,9 +5,9 @@ local config = {
     -- 第一部分：房主 / 玩家常用玩法配置（可按开黑习惯自由调整）
     -- ======================================================================
 
-    version = "1.3.3",
+    version = "1.3.4",
 
-    protocolVersion = 110, -- 联机握手使用的 FRotator.Roll 协议号（1..359）。
+    protocolVersion = 111, -- 联机握手使用的 FRotator.Roll 协议号（1..359）。
 
     -- 进入任务关卡时弹出玩法选择（1 随机、2 指定、3 原版合作）。
     promptModeOnMissionStart = true,
@@ -18,6 +18,9 @@ local config = {
     -- 大厅或结算打开任务面板时显示玩法选择条，房主也可在大厅按 0 呼出。
     lobbyModeSelection = true,
 
+    -- 房主可在大厅玩法菜单按 4/5 免存档直通单 Boss / 双 Boss 关。
+    lobbyBossShortcut = true,
+
     -- 关闭任务面板后保留未完成的玩法选择，直到房主按 1/2/3 或钻洞发车。
     keepLobbyModePromptAfterMapSelect = true,
 
@@ -26,6 +29,8 @@ local config = {
 
     -- 显示开局键位速查与局内提示，F1 可切换键位表。
     contextualHints = true,
+
+    nativeEmoteWheel = true, -- 灭杀员按原生 V 打开表情轮盘，适配全部 8 个灭杀员动作并隐藏浣熊表情；仍保留 X+1~8 兼容入口
 
     -- 未启用对抗支持的 Boss 图进图时回退原版合作。
     fallbackVanillaOnBossMaps = true,
@@ -179,6 +184,9 @@ local config = {
     -- 成为灭杀员后，在本机屏蔽其余浣熊的位置、名字、透视描边、求救/标记点 UI
     hideOtherRaccoonsUI = true,
 
+    -- 灭杀员本机屏蔽原版“你是仅存的，快去救朋友”提示（UI_LastPlayerLeft_C）。
+    suppressLastRaccoonAlertForExterm = true,
+
     -- 灭杀员视角：左上角任务只显示“已完成/未完成”，隐藏进度数字与进度条
     hideTaskProgress = true,
 
@@ -186,6 +194,7 @@ local config = {
     -- 戴耳机（NOSOUND）时屏蔽听觉线索。
     alerts = {
         enabled = true,
+        standaloneDirectionalArcs = true, -- 独立方向弧绕过隐藏浣熊每帧 DeAggro 清除，保留青/红/橙/白提示。
         rewritePingLabels = true,   -- 使用灭杀员专属的 3D 警报标点文案
         pingLabels = {
             strongElectronic = "监控警报", -- 摄像头 / 红外传感器触发（PingType=5, subFlag=true）
@@ -246,6 +255,7 @@ local config = {
     -- 灭杀员战术感官：原生语音与头顶粒子、手电光锥与潜行听觉、奔跑与声源余波
     huntFeel = {
         enabled = true,
+        stealthQuietFootsteps = true,  -- 关灯启用忍者袜并归零脚步震动，接管期间静音隐藏浣熊的脚步动画通知。
         voiceAndReactions = true,       -- 抓起、入笼、暴怒、光锥发现、沙沙声的原生多播语音与 !/? 粒子
         flashlightTactics = true,       -- 开灯侦测光锥内目标，关灯静默自动语音并增强听觉
         scentTrailPulse = true,         -- 冲刺与二级声源留下短暂余波，接近时闪青色方向弧
@@ -266,10 +276,10 @@ local config = {
         trailCooldownSec = 6.0,        -- 青色余波微弧冷却（秒）
     },
 
-    -- 灭杀员局内主动战术技能：按 V 现场布设原生捕鼠夹（主客对等，带禁区/间距/上限护栏）
+    -- 灭杀员局内主动战术技能：按 C 现场布设原生捕鼠夹（主客对等，带禁区/间距/上限护栏）
     tactical = {
         enabled = true,
-        placeMousetrap = true,          -- 允许按 V 现场布设原生捕鼠夹
+        placeMousetrap = true,          -- 允许按 C 现场布设原生捕鼠夹
         maxActiveTraps = 3,             -- 场上同时存活的玩家主动布设捕鼠夹上限
         cooldownSec = 18.0,             -- 布设捕鼠夹冷却（秒）
         placeDistanceCm = 115.0,        -- 灭杀员正前方的水平布设距离（厘米）
@@ -297,7 +307,7 @@ local config = {
         throwItem   = "Y", -- Y：扔出手里已拿的物品（不再刷足球）
         flashlight  = "T", -- T：开关灭杀员手电筒
         rage        = "G", -- G：暴怒吼叫 / 警觉特效
-        placeTrap   = "V", -- V：灭杀员现场布设捕鼠夹
+        placeTrap   = "C", -- C：灭杀员现场布设捕鼠夹
         emoteMenu   = "X", -- X：打开灭杀员嘲讽/互动动作菜单（再按 1-8 播放）
         modeMenu    = "ZERO", -- 0（大键盘0）：房主随时（含大厅与任务图）打开 1/2/3 玩法选择菜单
         helpHint    = "F1", -- F1：随时显示/隐藏灭杀员键位速查卡
@@ -373,6 +383,9 @@ local config = {
     -- 客机采用 ItemHeldRightHand 的复制结果。同步拾取并排除附着、隐藏、合作及禁捡物品。
     -- 清理卡住的 Throwing 和自由投掷后的手持残留，向远程操作者提示拾取失败。
     fixHeldItemDesync = true,
+
+    -- 同步拾取成功后补播原生弯腰拾物蒙太奇。
+    pickupPlayAnimation = true,
 
     -- 同步手电模型与聚光灯，动作蒙太奇结束后保持原先的开关状态。
     syncFlashlightVisual = true,

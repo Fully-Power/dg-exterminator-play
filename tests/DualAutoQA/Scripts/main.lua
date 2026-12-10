@@ -4053,6 +4053,248 @@ local function handleCommand(cmd)
             end)
         end
         writeResult(string.format("V133_DROP_CARRY ok=%s err=%s", tostring(ok), tostring(err)))
+
+    elseif cmd == "V134_TEST_LAST_RACCOON_ALERT" then
+        local okCall = pcall(function() pc:OC_YouAreLastRaccoon() end)
+        if type(ExecuteInGameThreadWithDelay) == "function" then
+            ExecuteInGameThreadWithDelay(180, function()
+                local total, visCount = 0, 0
+                pcall(function()
+                    local list = FindAllOf("UI_LastPlayerLeft_C")
+                    for _, w in pairs(list or {}) do
+                        if isValid(w) and not string.find(safeName(w), "Default__", 1, true) then
+                            total = total + 1
+                            local inVp, vis = false, 1
+                            pcall(function() inVp = (w:IsInViewport() == true) end)
+                            pcall(function() vis = tonumber(w:GetVisibility()) or 0 end)
+                            if inVp and vis ~= 1 and vis ~= 2 then visCount = visCount + 1 end
+                        end
+                    end
+                end)
+                writeResult(string.format("V134_LAST_RACCOON okCall=%s total=%d vis=%d", tostring(okCall), total, visCount))
+            end)
+        end
+
+    elseif cmd == "V134_CLEAR_LAST_RACCOON_ALERT" then
+        pcall(function()
+            for _, w in pairs(FindAllOf("UI_LastPlayerLeft_C") or {}) do
+                if isValid(w) and not string.find(safeName(w), "Default__", 1, true) then
+                    pcall(function() w:SetVisibility(1) end)
+                    pcall(function() w:DestroyWidget() end)
+                    pcall(function() w:RemoveFromParent() end)
+                end
+            end
+        end)
+        writeResult("V134_CLEAR_LAST_RACCOON ok=true")
+
+    elseif cmd == "V134_CHECK_ARCS" then
+        local cnt, visCnt, colStr, maxOp = 0, 0, "none", 0.0
+        pcall(function()
+            local list = FindAllOf("UI_DamageIndicator_C")
+            for _, w in pairs(list or {}) do
+                if isValid(w) and not string.find(safeName(w), "Default__", 1, true) then
+                    local inVp = false
+                    pcall(function() inVp = (w:IsInViewport() == true) end)
+                    if inVp then
+                        cnt = cnt + 1
+                        local wOp, cOp = 0.0, 0.0
+                        pcall(function() wOp = tonumber(w:GetRenderOpacity()) or 0.0 end)
+                        pcall(function() if isValid(w.Indicator) then cOp = tonumber(w.Indicator:GetRenderOpacity()) or 0.0 end end)
+                        if wOp > 0.15 and cOp > 0.15 then
+                            visCnt = visCnt + 1
+                            if wOp > maxOp then maxOp = wOp end
+                            pcall(function()
+                                local tc = w.TargetColor
+                                if tc then colStr = string.format("%.2f,%.2f,%.2f,%.2f", tc.R, tc.G, tc.B, tc.A) end
+                            end)
+                        end
+                    end
+                end
+            end
+        end)
+        writeResult(string.format("V134_ARCS inVp=%d vis=%d maxOp=%.2f col=%s", cnt, visCnt, maxOp, colStr))
+
+    elseif cmd == "V134_TRIGGER_CYAN_TRAIL" then
+        local exterm, racs = getExtermAndRaccoons()
+        local driver, enemy = getEnemyAndDriverRaccoon(exterm, racs)
+        local okTrig = false
+        if isValid(driver) then
+            local loc = nil
+            pcall(function()
+                local p = driver:K2_GetActorLocation()
+                local r = driver:GetActorRightVector()
+                local f = driver:GetActorForwardVector()
+                loc = { X = p.X + r.X * 700.0 + f.X * 250.0, Y = p.Y + r.Y * 700.0 + f.Y * 250.0, Z = p.Z }
+            end)
+            if loc then
+                local dpc = nil
+                pcall(function() dpc = driver:GetController() end)
+                if isValid(dpc) then
+                    -- Send exact Tier 4 Cyan Trail pulse over native OC_ExecutePingAtLocation (same path as alerts.emitTrailPulse)
+                    okTrig = pcall(function() dpc:OC_ExecutePingAtLocation(true, loc, 3, true, false, nil, true, false) end)
+                end
+            end
+        end
+        writeResult(string.format("V134_TRIGGER_CYAN_TRAIL ok=%s", tostring(okTrig)))
+
+    elseif cmd == "V134_CHECK_FOOTSTEPS_AND_FLASH" then
+        local exterm, racs = getExtermAndRaccoons()
+        local myPawn = nil
+        pcall(function() myPawn = pc.Pawn end)
+        local ninja, shake, tickOpt, flVis, flInt, activeMont = "?", -1.0, -1, "?", -1.0, "none"
+        if isValid(exterm) then
+            pcall(function() shake = tonumber(exterm.FootstepShakeMaxScale) or -1.0 end)
+            pcall(function()
+                local anim = exterm.Mesh:GetAnimInstance()
+                if isValid(anim) then
+                    ninja = tostring(anim.ninjaSocks)
+                    local m = anim:GetCurrentActiveMontage()
+                    if isValid(m) then activeMont = safeName(m) end
+                end
+            end)
+            pcall(function()
+                local fl = exterm.FlashlightLight
+                if isValid(fl) then
+                    flVis = tostring(fl:IsVisible() == true)
+                    flInt = tonumber(fl.Intensity) or -1.0
+                end
+            end)
+        end
+        if isValid(myPawn) then
+            pcall(function() tickOpt = tonumber(myPawn.Mesh.VisibilityBasedAnimTickOption) or -1 end)
+        end
+        writeResult(string.format("V134_FOOTSTEPS ninja=%s shake=%.2f tickOpt=%d flVis=%s flInt=%.2f mont=%s",
+            ninja, shake, tickOpt, flVis, flInt, activeMont))
+
+    elseif cmd == "V134_SHOT_UI" then
+        local ok, err = execCmd(pc, "Shot ShowUI")
+        writeResult(string.format("V134_SHOT_UI ok=%s err=%s", tostring(ok), tostring(err)))
+
+    elseif cmd == "V134_TEST_EMOTE_WHEEL" then
+        local myPawn = nil
+        pcall(function() myPawn = pc.Pawn end)
+        if not isValid(myPawn) then
+            writeResult("V134_EMOTE_WHEEL err=no_pawn")
+            return
+        end
+        local okOpen = pcall(function() myPawn:CreateEmoteRadialMenu() end)
+        if type(ExecuteInGameThreadWithDelay) == "function" then
+            ExecuteInGameThreadWithDelay(180, function()
+                local labels = {}
+                local imgHidden, nonEmptyId = 0, 0
+                local menu, radial = nil, nil
+                pcall(function() menu = myPawn.EmoteRadialMenu end)
+                if isValid(menu) then pcall(function() radial = menu.RadialMenu end) end
+                if isValid(radial) and radial.Children then
+                    radial.Children:ForEach(function(_, elem)
+                        local it = nil; pcall(function() it = elem:get() end)
+                        if isValid(it) then
+                            local txt = "?"
+                            pcall(function() if isValid(it.EmoteName) then txt = it.EmoteName:GetText():ToString() end end)
+                            labels[#labels + 1] = txt
+                            pcall(function() if isValid(it.EmoteImage) and tonumber(it.EmoteImage:GetVisibility()) == 1 then imgHidden = imgHidden + 1 end end)
+                            pcall(function()
+                                local eid = tostring(it.EmoteID:ToString())
+                                if eid and #eid > 0 then nonEmptyId = nonEmptyId + 1 end
+                            end)
+                        end
+                    end)
+                end
+                -- Capture visual proof of the adapted 8-slot wheel BEFORE selecting slot 5 (originally empty!)
+                execCmd(pc, "Shot ShowUI")
+                writeResult(string.format("V134_EMOTE_WHEEL_OPEN okOpen=%s slots=%d imgHid=%d ids=%d labels=[%s]",
+                    tostring(okOpen), #labels, imgHidden, nonEmptyId, table.concat(labels, ",")))
+
+                -- Test release-V selection on Slot 5 (index 4, "庆祝", originally empty slot in vanilla!)
+                ExecuteInGameThreadWithDelay(220, function()
+                    pcall(function()
+                        if isValid(radial) then
+                            radial.bInDeadzone = false
+                            radial.Index = 4
+                        end
+                    end)
+                    -- Wait 1 tick for emotewheel.tick() to see Index=4, then release V via DestroyEmoteRadialMenu(false)
+                    ExecuteInGameThreadWithDelay(60, function()
+                        local okClose = pcall(function() myPawn:DestroyEmoteRadialMenu(false) end)
+                        ExecuteInGameThreadWithDelay(220, function()
+                            local openAfter, moveLock, playRac, cursorShown = "?", "?", "?", "?"
+                            pcall(function() openAfter = tostring(myPawn.EmoteMenuOpen) end)
+                            pcall(function() moveLock = tostring(myPawn.MoveLocked) end)
+                            pcall(function() playRac = tostring(myPawn.PlayingEmoteMontage) end)
+                            pcall(function() cursorShown = tostring(pc.bShowMouseCursor) end)
+                            writeResult(string.format("V134_EMOTE_WHEEL_RELEASE okClose=%s open=%s moveLock=%s racEmote=%s cursor=%s",
+                                tostring(okClose), openAfter, moveLock, playRac, cursorShown))
+
+                            -- Test click-slice selection on Slot 8 (index 7, "左右搜寻", also originally empty!)
+                            ExecuteInGameThreadWithDelay(320, function()
+                                pcall(function() myPawn:CreateEmoteRadialMenu() end)
+                                ExecuteInGameThreadWithDelay(100, function()
+                                    local okClick = pcall(function() myPawn:PlayEmoteIndexAndDestroyEmoteUI_Int(7, false) end)
+                                    ExecuteInGameThreadWithDelay(220, function()
+                                        local open2, lock2, cursor2 = "?", "?", "?"
+                                        pcall(function() open2 = tostring(myPawn.EmoteMenuOpen) end)
+                                        pcall(function() lock2 = tostring(myPawn.MoveLocked) end)
+                                        pcall(function() cursor2 = tostring(pc.bShowMouseCursor) end)
+                                        writeResult(string.format("V134_EMOTE_WHEEL_CLICK okClick=%s open=%s moveLock=%s cursor=%s",
+                                            tostring(okClick), open2, lock2, cursor2))
+                                    end)
+                                end)
+                            end)
+                        end)
+                    end)
+                end)
+            end)
+        end
+
+    elseif cmd == "V134_TEST_WHEEL_DETACH_CLEANUP" then
+        local myPawn = nil
+        pcall(function() myPawn = pc.Pawn end)
+        if isValid(myPawn) then pcall(function() myPawn:CreateEmoteRadialMenu() end) end
+        writeResult("V134_WHEEL_OPENED_FOR_DETACH ok=true")
+
+    elseif cmd == "V134_CHECK_CLEAN_STATE" then
+        local myPawn = nil
+        pcall(function() myPawn = pc.Pawn end)
+        local openAfter, moveLock, cursorShown, tickOpt = "?", "?", "?", -1
+        if isValid(myPawn) then
+            pcall(function() openAfter = tostring(myPawn.EmoteMenuOpen) end)
+            pcall(function() moveLock = tostring(myPawn.MoveLocked) end)
+            pcall(function() tickOpt = tonumber(myPawn.Mesh.VisibilityBasedAnimTickOption) or -1 end)
+        end
+        pcall(function() cursorShown = tostring(pc.bShowMouseCursor) end)
+        writeResult(string.format("V134_CLEAN_STATE open=%s moveLock=%s cursor=%s tickOpt=%d", openAfter, moveLock, cursorShown, tickOpt))
+
+    elseif cmd == "V134_BOSS_MISSION_CHECK" then
+        local wName = safeName(world)
+        local wgs = nil
+        pcall(function() local w = pc:GetWorld(); if isValid(w) then wgs = w.GameState end end)
+        if not isValid(wgs) then wgs = gs end
+        local exCnt, joeCnt, hasDyn, hasUnlock, curMission = 0, 0, false, false, "?"
+        pcall(function()
+            for _, e in pairs(FindAllOf("BP_Exterminator_C") or {}) do
+                if isValid(e) and not string.find(safeName(e), "Default__", 1, true) then exCnt = exCnt + 1 end
+            end
+        end)
+        pcall(function()
+            for _, e in pairs(FindAllOf("BP_Exterminator_Joe_C") or {}) do
+                if isValid(e) and not string.find(safeName(e), "Default__", 1, true) then joeCnt = joeCnt + 1 end
+            end
+        end)
+        if isValid(wgs) then
+            pcall(function() curMission = tostring(wgs.CurrentlySelectedFullMission.UniqueMissionID_52_2918556C44F047C9FD039EA457CAF3B1:ToString()) end)
+            pcall(function()
+                if wgs.MissionStates then
+                    wgs.MissionStates:ForEach(function(_, elem)
+                        local s = ""
+                        pcall(function() s = elem:get():ToString() end)
+                        if s == "DynamiteHeist" then hasDyn = true end
+                        if s == "WinUnlocksJimothy" then hasUnlock = true end
+                    end)
+                end
+            end)
+        end
+        writeResult(string.format("V134_BOSS_CHECK world=%s ex=%d joe=%d dyn=%s unlock=%s mission=%s",
+            wName, exCnt, joeCnt, tostring(hasDyn), tostring(hasUnlock), curMission))
     end
 end
 

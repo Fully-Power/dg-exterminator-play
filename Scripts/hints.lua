@@ -39,6 +39,12 @@ function M.reset()
     H.lastClock.rage = -100.0
 end
 
+local function emoteKeyHint()
+    local legacyKey = config.keys.emoteMenu or "X"
+    if config.nativeEmoteWheel == false then return legacyKey .. "+1~8:动作" end
+    return "V/" .. legacyKey .. ":动作"
+end
+
 --- 展示键位速查卡（约 5.5 秒）
 function M.showKeyCard(isExterm)
     if config.contextualHints == false then return false end
@@ -46,10 +52,12 @@ function M.showKeyCard(isExterm)
     local text
     if isExterm then
         text = "[灭杀员键位] 左键/I:抓捕攻击 | H:二连踢/踹门 | Q:捡物/入笼 | Y:投掷 | G:暴怒挣脱 | T:手电"
-        if tactical.isEnabled() then text = text .. " | " .. (config.keys.placeTrap or "V") .. ":捕鼠夹" end
-        text = text .. " | X+1~8:动作 | F1:关闭"
+        if tactical.isEnabled() then text = text .. " | " .. (config.keys.placeTrap or "C") .. ":捕鼠夹" end
+        text = text .. " | " .. emoteKeyHint() .. " | F1:关闭"
     else
-        text = "[灭杀员Mod帮助] 房主选任务时或按 0 可选玩法(1随机/2指定/3原版) | 变身灭杀员后按 F1 查看技能键位"
+        local lobbyHint = config.lobbyBossShortcut ~= false and "0 可选玩法/Boss直通" or "0 可选玩法"
+        text = "[灭杀员Mod帮助] 房主选任务时可选玩法(1随机/2指定/3原版) | "
+            .. lobbyHint .. " | 变身灭杀员后按 F1 查看技能键位"
     end
     local ok, shown = pcall(hud.show, text, dur)
     if not ok or not shown then return false end
@@ -80,8 +88,8 @@ function M.onTakeoverStart(isClient)
     H.lastTakeoverHintClock = now
     local dur = 5.5
     local text = "你已成为灭杀员！左键/I抓捕 | H踹门 | Q捡/Y扔 | G挣脱 | T手电"
-    if tactical.isEnabled() then text = text .. " | " .. (config.keys.placeTrap or "V") .. "捕鼠夹" end
-    text = text .. " | X动作 | F1键位表"
+    if tactical.isEnabled() then text = text .. " | " .. (config.keys.placeTrap or "C") .. ":捕鼠夹" end
+    text = text .. " | " .. emoteKeyHint() .. " | F1键位表"
     local ok, shown = pcall(hud.show, text, dur)
     if not ok or not shown then return false end
     H.cardHudSeq = hud.getSeq()

@@ -820,3 +820,11 @@
     - `9Z_SteamDirUntouched` **PASS**（本机 Steam 目录前后快照逐字节一致）
   - **视觉审阅**：肉眼审阅 `shot_v133_host_1v3.png`（4 人局房主灭杀员稳踩农场地表、手电与 `!` 粒子正常）、`shot_v133_client_1v3.png`（`client3` 灭杀员脚旁新布捕鼠夹清晰可见、双靴贴地）及黄金烟雾 `shot_01_takeover_camcap.png`（双端角色无穿模/陷地/悬空）。
 - **推送分支与 Tag**：研发主干 `dev` / 自动 Tag `v1.3.3-beta`（`master` 保持 `v1.00` 正式版未动，本机 Steam 目录零修改）。
+
+## v1.3.4 (proto=111) — 2026-12-10 Match 1 联机实测修复 + 原生 V 轮盘 + 大厅 Boss 直通
+- 主题：修复实测 6 项问题（屏蔽灭杀员端 `UI_LastPlayerLeft_C`、独立 `UI_DamageIndicator_C` 修复青/红/橙/白方向弧被每帧 `DeAggro` 清除、恢复拾取弯腰蒙太奇、关灯静步 `ninjaSocks` + 震动归零 + 隐藏驱动者 `VisibilityBasedAnimTickOption=4`、新增 `emotewheel.lua` 适配原版 `V` 轮盘 8 槽并改绑布夹至 `C` 键、大厅 `0` 菜单新增 `4/5` 免存档直通单/双 Boss 关）；协议号 `110 -> 111`。
+- 根因（均已证实）：`BP_Raccoon::ReceiveTick` 在 `ExterminatorRef==nil` 时每帧调 `DeAggro()` 60ms 内销毁指示器且 `AddToViewport` 内 `Construct()` 覆盖颜色；`BP_GameState::AlertLastRaccoonIfNecessary` 把灭杀员隐藏驱动者计为最后 1 名未抓浣熊；原版 `V` 绑定 `Emote Wheel` 与旧布夹冲突而 `C` 键完全空闲。
+- 审查：独立 Codex `-Mode Review` 捕获 4 项问题（UE 5.8 枚举值 `4`、换图冻结前清理 UI、空槽 4–8 选区宽限期、Boss 直通失败回滚）并全部修复。
+- 改动文件：`Scripts/{config,stealth,alerts,skills,exterm_body,lobbyflow,emotewheel,hints,travelguard,puppet,client,main}.lua`，`tests/{DualAutoQA/Scripts/main.lua,verify_v134_playtest_fixes.ps1}`。
+- 验收：`verify_v134_playtest_fixes.ps1` 27/27 PASS（3 轮独立主/客机 + 大厅直通 `Map_Hideout_02`/`Map_Hideout_1B` + 进度存档零改动 + 0 Lua 异常 + 0 新增 `.dmp`），实机 `Shot ShowUI` 截屏已核验亮青/橙弧与 8 槽中文 `V` 轮盘。
+- 证据：`tests/evidence/v1.3.4/v134_playtest_fixes_20261210_170319/REPORT.md`

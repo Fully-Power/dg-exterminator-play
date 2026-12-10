@@ -7,7 +7,7 @@
 -- 主客同步架构：
 --   房主 Hook BP_HumanAIController 的原生警觉入口 + AISense_Hearing:ReportNoiseEvent；
 --   通过原版 OwningClient RPC `driverPC:OC_ExecutePingAtLocation(true, ...)` 单播给灭杀员本人（绝不泄露给敌方浣熊），
---   同时拦截敌方浣熊队友间标点（Only_Local_Client == false），在灭杀员本机调用 driverPawn.BP_CircleDamageIndicatorComponent:DmgTaken 绘制 360° 方向弧。
+--   同时拦截敌方浣熊队友间标点（Only_Local_Client == false），在灭杀员本机用独立控件绘制 360° 方向弧。
 local util = require("util")
 local config = require("config")
 
@@ -22,9 +22,10 @@ local PING_TYPE_RUSTLE_SILENT = 3  -- "None"：不生成任何 3D 图标，仅�
 local SPS_DISPLAY_NAME_FIELD = "DisplayName_28_33BE8D9443778996E4507E85D0BEC6D2"
 
 local COLOR_RED    = { R = 1.00, G = 0.14, B = 0.14, A = 1.00 }
-local COLOR_ORANGE = { R = 1.00, G = 0.58, B = 0.08, A = 0.95 }
-local COLOR_WHITE  = { R = 0.92, G = 0.96, B = 1.00, A = 0.85 }
-local COLOR_CYAN   = { R = 0.18, G = 0.88, B = 0.96, A = 0.88 }
+local COLOR_ORANGE = { R = 1.00, G = 0.58, B = 0.08, A = 1.00 }
+local COLOR_WHITE  = { R = 0.92, G = 0.96, B = 1.00, A = 1.00 }
+local COLOR_CYAN   = { R = 0.04, G = 0.94, B = 1.00, A = 1.00 }
+local INDICATOR_CLASS_PATH = "/Game/AssetPacks/CircleDamageIndicator/Blueprints/UI/UI_DamageIndicator.UI_DamageIndicator_C"
 
 local A = {
     -- 房主权威上下文（仅在有玩家扮演灭杀员时有效）
@@ -44,6 +45,8 @@ local A = {
     localPC = nil,
     localPawn = nil,
     localExterm = nil,
+    activeArcs = {},
+    cachedIndicatorCls = nil,
 
     -- 节流与状态
     lastTierClock = { [1] = -100.0, [2] = -100.0, [3] = -100.0 },
@@ -237,35 +240,191 @@ local function classifyStrongSource(loc)
     return "核心机关/大门被触发", false
 end
 
---- 在当前操作灭杀员的本机屏幕上触发原生 360° 准星方向弧（driverPawn.BP_CircleDamageIndicatorComponent）
-local function triggerLocalRadialArc(loc, color, fadeSpeed)
-    if not A.localActive or not isValidObj(A.localPawn) or not loc then return false end
-    local ok = false
-    pcall(function()
-        local comp = A.localPawn.BP_CircleDamageIndicatorComponent
-        if not isValidObj(comp) then return end
-        if A.savedIndicatorComp ~= comp then
-            A.savedIndicatorComp = comp
-            pcall(function()
-                local c = comp.Color
-                if c then A.savedIndicatorColor = { R = c.R, G = c.G, B = c.B, A = c.A } end
-            end)
-            pcall(function()
-                if type(comp.DisappearanceSpeed) == "number" then
-                    A.savedIndicatorFade = comp.DisappearanceSpeed
-                end
-            end)
+local function getLocalIndicatorComponent()
+    if not isValidObj(A.localPawn) then return nil end
+    local ok, comp = pcall(function() return A.localPawn.BP_CircleDamageIndicatorComponent end)
+    if ok and isValidObj(comp) then return comp end
+end
+
+local function resolveIndicatorClass()
+    if isValidObj(A.cachedIndicatorCls) then return A.cachedIndicatorCls end
+
+    local cls
+    pcall(function() cls = StaticFindObject(INDICATOR_CLASS_PATH) end)
+    if not isValidObj(cls) and type(LoadAsset) == "function" then
+        pcall(function() cls = LoadAsset(INDICATOR_CLASS_PATH) end)
+    end
+    if not isValidObj(cls) then
+        pcall(function()
+            local widget = FindFirstOf("UI_DamageIndicator_C")
+            if isValidObj(widget) then cls = widget:GetClass() end
+        end)
+    end
+    if isValidObj(cls) then
+        A.cachedIndicatorCls = cls
+        return cls
+    end
+end
+
+local function removeArcWidget(w)
+    if _G.DGEX_MAP_LOADING or not isValidObj(w) then return end
+    pcall(function() w:RemoveFromParent() end)
+end
+
+local function clearActiveArcs(skipWidgetCalls)
+    if not skipWidgetCalls and not _G.DGEX_MAP_LOADING then
+        for _, arc in ipairs(A.activeArcs) do
+            removeArcWidget(arc.w)
         end
-        pcall(function() comp.Color = color end)
-        pcall(function() comp.DisappearanceSpeed = fadeSpeed or 0.35 end)
-        ok = pcall(function() comp:DmgTaken(loc, nil) end)
+    end
+    A.activeArcs = {}
+end
+
+local function triggerLegacyRadialArc(comp, loc, color, fadeSpeed)
+    if A.savedIndicatorComp ~= comp then
+        A.savedIndicatorComp = comp
+        A.savedIndicatorColor, A.savedIndicatorFade = nil, nil
+        pcall(function()
+            local c = comp.Color
+            if c then A.savedIndicatorColor = { R = c.R, G = c.G, B = c.B, A = c.A } end
+        end)
+        pcall(function()
+            if type(comp.DisappearanceSpeed) == "number" then
+                A.savedIndicatorFade = comp.DisappearanceSpeed
+            end
+        end)
+    end
+    pcall(function() comp.Color = color end)
+    pcall(function() comp.DisappearanceSpeed = fadeSpeed or 0.35 end)
+    return pcall(function() comp:DmgTaken(loc, nil) end)
+end
+
+local function applyArcAppearance(w, color, alpha)
+    pcall(function()
+        w.FadeOut = false
+        w.Alpha = alpha
+        w.DistOpacity = 1.0
+        w.TargetColor = color
+        w:SetRenderOpacity(alpha)
     end)
-    return ok
+    pcall(function()
+        local image = w.IndicatorImage
+        if isValidObj(image) then
+            image:SetColorAndOpacity({ R = color.R, G = color.G, B = color.B, A = color.A * alpha })
+            image:SetRenderOpacity(alpha)
+        end
+    end)
+end
+
+--- 独立控件不进入组件的 PointDamageIndicators，避免被隐藏浣熊的 DeAggro 清除。
+local function triggerLocalRadialArc(loc, color, fadeSpeed, tier, durationSec)
+    if not A.localActive or _G.DGEX_MAP_LOADING or not loc then return false end
+    local comp = getLocalIndicatorComponent()
+    if not comp then return false end
+    if (config.alerts and config.alerts.standaloneDirectionalArcs) == false then
+        return triggerLegacyRadialArc(comp, loc, color, fadeSpeed)
+    end
+    if not isValidObj(A.localPC) then return false end
+
+    local cls = resolveIndicatorClass()
+    local wbl
+    pcall(function() wbl = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary") end)
+    if not isValidObj(cls) or not isValidObj(wbl) then
+        return triggerLegacyRadialArc(comp, loc, color, fadeSpeed)
+    end
+
+    local arcTier = tier or 0
+    local replaceIndex
+    for i, arc in ipairs(A.activeArcs) do
+        if arc.tier == arcTier then
+            replaceIndex = i
+            break
+        end
+    end
+    if not replaceIndex and #A.activeArcs >= 4 then replaceIndex = 1 end
+    if replaceIndex then
+        removeArcWidget(A.activeArcs[replaceIndex].w)
+        table.remove(A.activeArcs, replaceIndex)
+    end
+
+    local w
+    local ok = pcall(function()
+        w = wbl:Create(A.localPC, cls, A.localPC)
+        if not isValidObj(w) then return end
+        local originalColor
+        pcall(function()
+            local c = comp.Color
+            if c then originalColor = { R = c.R, G = c.G, B = c.B, A = c.A } end
+        end)
+        pcall(function() comp.Color = color end)
+        local outInd = {}
+        pcall(function() comp:CustomSettings(w, true, outInd) end)
+        if originalColor then pcall(function() comp.Color = originalColor end) end
+
+        w:AddToViewport(5)
+        -- Construct 在 AddToViewport 内执行，必须在它之后设置颜色与淡出状态。
+        w.FromLocation = loc
+        w.PointDamage = true
+        w.DisappearanceSpeed = 0.0
+        local origin = getActorLoc(A.localExterm) or getActorLoc(A.localPawn) or loc
+        local dx, dy = loc.X - origin.X, loc.Y - origin.Y
+        pcall(function() w:SetDistanceOpacity(math.sqrt(dx * dx + dy * dy), 0.0, true) end)
+        applyArcAppearance(w, color, 1.0)
+        pcall(function() w.IndicatorImage:SetVisibility(0) end)
+        pcall(function()
+            local nearIndicator = w.NearDamageIndicator
+            if isValidObj(nearIndicator) then nearIndicator:SetVisibility(1) end
+        end)
+        pcall(function() comp:CalculateAngle(loc, w) end)
+    end)
+    if not ok or not isValidObj(w) then
+        removeArcWidget(w)
+        return triggerLegacyRadialArc(comp, loc, color, fadeSpeed)
+    end
+
+    local duration = durationSec or 2.6
+    A.activeArcs[#A.activeArcs + 1] = {
+        w = w,
+        loc = copyVec(loc),
+        color = { R = color.R, G = color.G, B = color.B, A = color.A },
+        tier = arcTier,
+        createdAt = os.clock(),
+        duration = duration,
+    }
+    util.log("[Alerts][LocalArc] tier=%d dur=%.1fs active=%d standalone=true", arcTier, duration, #A.activeArcs)
+    return true
+end
+
+function M.tickLocal()
+    if not A.localActive or _G.DGEX_MAP_LOADING or #A.activeArcs == 0 then return end
+    local comp = getLocalIndicatorComponent()
+    if not comp then
+        clearActiveArcs(false)
+        return
+    end
+
+    local now = os.clock()
+    for i = #A.activeArcs, 1, -1 do
+        local arc = A.activeArcs[i]
+        local age = now - arc.createdAt
+        if age >= arc.duration or not isValidObj(arc.w) then
+            removeArcWidget(arc.w)
+            table.remove(A.activeArcs, i)
+        else
+            local fadeStart = arc.duration * 0.65
+            local alpha = 1.0
+            if age > fadeStart then
+                alpha = math.max(0.0, 1.0 - (age - fadeStart) / (arc.duration * 0.35))
+            end
+            pcall(function() comp:CalculateAngle(arc.loc, arc.w) end)
+            applyArcAppearance(arc.w, arc.color, alpha)
+        end
+    end
 end
 
 --- 在本机（房主或客机）渲染警报的方向弧与顶部楼层距离文字
 local function renderLocalAlert(loc, tier, labelText)
-    if not A.localActive or not loc then return end
+    if not A.localActive or _G.DGEX_MAP_LOADING or not loc then return end
     local cfg = config.alerts or {}
     if cfg.enabled == false then return end
 
@@ -273,18 +432,18 @@ local function renderLocalAlert(loc, tier, labelText)
     local fdStr, floorTag = formatFloorAndDist(origin, loc)
 
     if tier == 1 then
-        triggerLocalRadialArc(loc, COLOR_RED, 0.22)
+        triggerLocalRadialArc(loc, COLOR_RED, 0.22, 1, 3.2)
         util.notify(string.format("【警报】%s (%s)", labelText or "强警报", fdStr))
     elseif tier == 2 then
-        triggerLocalRadialArc(loc, COLOR_ORANGE, 0.42)
+        triggerLocalRadialArc(loc, COLOR_ORANGE, 0.42, 2, 2.6)
         util.notify(string.format("【声源】%s (%s)", labelText or "异常动静", fdStr))
     elseif tier == 3 then
-        triggerLocalRadialArc(loc, COLOR_WHITE, 0.78)
+        triggerLocalRadialArc(loc, COLOR_WHITE, 0.78, 3, 1.8)
         util.notify(string.format("附近有沙沙声… (%s)", floorTag or "近处"))
     elseif tier == 4 then
         local hf = config.huntFeel or {}
-        if _G.DGEX_MAP_LOADING or hf.enabled == false or hf.scentTrailPulse == false then return end
-        triggerLocalRadialArc(loc, COLOR_CYAN, 0.62)
+        if hf.enabled == false or hf.scentTrailPulse == false then return end
+        triggerLocalRadialArc(loc, COLOR_CYAN, 0.62, 4, 2.8)
         util.notify(string.format("发现逃窜余波 (%s)", fdStr))
         util.log("[Alerts][LocalT4] %s (%s) localHost=%s",
             tostring(labelText or "发现逃窜余波"), fdStr, tostring(A.hostActive and A.driverIsLocal))
@@ -978,6 +1137,7 @@ function M.emitTrailPulse(rawLoc, labelText)
 end
 
 function M.setLocalContext(pc, pawn, exterm)
+    if _G.DGEX_MAP_LOADING then return end
     A.localActive = true
     A.localPC = pc
     A.localPawn = pawn
@@ -986,12 +1146,14 @@ function M.setLocalContext(pc, pawn, exterm)
 end
 
 function M.clearLocalContext()
-    if isValidObj(A.localPC) then
+    clearActiveArcs(false)
+    A.cachedIndicatorCls = nil
+    if not _G.DGEX_MAP_LOADING and isValidObj(A.localPC) then
         pcall(function() A.localPC:ClearPings(true, PING_TYPE_ALARM_STRONG) end)
         pcall(function() A.localPC:ClearPings(true, PING_TYPE_CAGE_ALARM) end)
         pcall(function() A.localPC:ClearPings(true, PING_TYPE_SOUND_BLUR) end)
     end
-    if isValidObj(A.savedIndicatorComp) then
+    if not _G.DGEX_MAP_LOADING and isValidObj(A.savedIndicatorComp) then
         if A.savedIndicatorColor then
             pcall(function() A.savedIndicatorComp.Color = A.savedIndicatorColor end)
         end
@@ -1038,6 +1200,9 @@ function M.tickHost()
 end
 
 function M.reset()
+    clearActiveArcs(true)
+    A.cachedIndicatorCls = nil
+    A.savedIndicatorComp, A.savedIndicatorColor, A.savedIndicatorFade = nil, nil, nil
     A.hostActive = false
     A.driverPC = nil
     A.driverPawn = nil

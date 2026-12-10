@@ -12,6 +12,7 @@ local hud = require("hud")
 local inputblock = require("inputblock")
 local netbridge = require("netbridge")
 local alerts = require("alerts")
+local emotewheel = require("emotewheel")
 local hints = require("hints")
 local previewcam = require("previewcam")
 local compatcheck = require("compatcheck")
@@ -2009,6 +2010,7 @@ end
 
 --- 清理控制状态并恢复玩家与灭杀员；skipWrites=true 时只清缓存，绝不触碰可能销毁的对象
 function M.detach(skipWrites, disconnected)
+    if S.driverIsLocal then emotewheel.clearActive(skipWrites or _G.DGEX_MAP_LOADING == true) end
     local opts
     if type(disconnected) == "table" then
         opts, disconnected = disconnected, false
@@ -2030,6 +2032,9 @@ function M.detach(skipWrites, disconnected)
         inputblock.restore()
     end
     if not skipWrites then
+        if not _G.DGEX_MAP_LOADING then
+            body.setDriverMeshFootstepMuted(S.driverPawn, false, S)
+        end
         if S.attached then
             leaveAttachMode(S.exterm)
         end
@@ -2149,10 +2154,13 @@ function M.detach(skipWrites, disconnected)
         end
     end
 
-    if not skipWrites and isValidObj(S.exterm) and S.flashlightHidden then
-        skills.setFlashlightDesired(S.exterm, false)
-        skills.applyFlashlightVisual(S.exterm, false)
-        skills.broadcastFlashlightState(S.exterm, false)
+    if not skipWrites and not _G.DGEX_MAP_LOADING then
+        if isValidObj(S.exterm) and S.flashlightHidden then
+            skills.setFlashlightDesired(S.exterm, false)
+            skills.applyFlashlightVisual(S.exterm, false)
+            skills.broadcastFlashlightState(S.exterm, false)
+        end
+        skills.restoreStealthFootstepState(S.exterm)
     end
 
     if skipWrites then
@@ -2197,6 +2205,7 @@ function M.detach(skipWrites, disconnected)
     S.driverPawn = nil
     S.driverName = nil
     S.driverDisplayName = nil
+    S.savedAnimTickOpt = nil
     S.driverSavedSpeed = nil
     S.driverSavedArmLen = nil
     S.driverSavedSocketOffset = nil
@@ -2598,6 +2607,7 @@ local function takeoverPlayer(targetPlayer, targetExterm, opts)
         end
     end)
     setDriverHidden(driverPawn, exterm, true)
+    body.setDriverMeshFootstepMuted(driverPawn, true, S)
     setDriverStimuli(driverPawn, false)
     pcall(function()
         local cmc = driverPawn.CharacterMovement
@@ -2750,10 +2760,11 @@ local function takeoverPlayer(targetPlayer, targetExterm, opts)
     S.prevMontagePlaying = false
     S.active = true
 
-    if driverIsLocal and config.hideOtherRaccoonsUI ~= false then
+    if driverIsLocal and (config.hideOtherRaccoonsUI ~= false or config.suppressLastRaccoonAlertForExterm ~= false) then
         stealth.enter(driverName)
     end
     alerts.setHostContext(targetPlayer.pc, driverPawn, exterm, extermCtrl, driverIsLocal)
+    if driverIsLocal then emotewheel.setActive(driverPawn, function(idx) M.skillEmote(idx) end) end
     huntfeel.startHost(exterm, extermCtrl, driverPawn, driverName, driverIsLocal)
 
     local allPlayers = M.listPlayers()
@@ -2928,6 +2939,10 @@ end
 
 function M.openModeMenu()
     return lobbyflow.openModeMenu()
+end
+
+function M.launchBossMapFromLobby(arg)
+    return lobbyflow.launchBossMapFromLobby(arg)
 end
 
 function M.toggleEmoteMenu()
@@ -3623,6 +3638,20 @@ function M.tick()
             end
         end
         if S.cachedHostCheck == true then
+            local pendingBossMap = lobbyflow.getSessionPref().pendingBossMissionInit
+            if pendingBossMap then
+                local mapName = lobbyflow.getCurrentWorldMapName()
+                local departingLobby = config.lobbyBossShortcut ~= false and lobbyflow.isLobbyMapName(mapName)
+                    and os.clock() < (S.lobbyBossRequestedUntil or 0)
+                if not departingLobby then
+                    lobbyflow.tryInitPendingBossMission(mapName)
+                    if _G.DGEX_MAP_LOADING then return end
+                    if lobbyflow.getSessionPref().pendingBossMissionInit
+                        and (mapName == "" or mapName:lower():find(pendingBossMap:lower(), 1, true)) then
+                        return -- 活跃 GameState 尚未就绪，下一帧先补齐 Boss 任务再检查到达。
+                    end
+                end
+            end
             if S.idleTickCount % 30 == 1 and not _G.DGEX_DISCONNECT_HOOKED then dcfallback.installDisconnectHook() end
             dcfallback.tickDisconnectedVanilla()
             if not compatcheck.isDegraded() then
@@ -3661,6 +3690,11 @@ function M.tick()
         util.log("对象 FullName 发生变化，自动安全退出控制")
         M.detach(true)
         return
+    end
+
+    if S.driverIsLocal then
+        alerts.tickLocal()
+        emotewheel.tick()
     end
 
     if dcfallback.isCheckDue(S.tickCount) then
@@ -3934,9 +3968,7 @@ function M.tick()
         if S.driverIsLocal and type(S.driverCamProbeCh) == "number" then
             applyExtermCamProbeIgnore(S.exterm, S.driverCamProbeCh, nil)
         end
-        if S.driverIsLocal and config.hideOtherRaccoonsUI ~= false then
-            stealth.refresh()
-        end
+        if S.driverIsLocal then stealth.refresh() end
     end
 
     if S.jailHandoffTicks > 0 then
@@ -4611,6 +4643,7 @@ end
 -- ---------------------------------------------------------------- 换图 / 无缝切换（Retry Mission）处理
 
 local function resetAllMapState()
+    emotewheel.reset()
     balance.reset()
     bossfight.reset()
     S.isBossMap = nil
@@ -4657,6 +4690,7 @@ local function resetAllMapState()
     S.menuOpenedByMissionUI = false
     S.lobbyPromptClock = 0.0
     S.lobbyPostSelectWaitMode = false
+    S.lobbyBossRequestedUntil = nil
     S.lobbyMissionPickedAt = nil
     S.mapEnteredClock = nil
     S.prevCarryHintActive = false

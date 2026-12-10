@@ -29,7 +29,7 @@ local BINDINGS = {
     { keyName = config.keys.throwItem,   action = "throwItem",   label = "Y  灭杀员扔出手里物品" },
     { keyName = config.keys.flashlight,  action = "flashlight",  label = "T  开关灭杀员手电筒" },
     { keyName = config.keys.rage,        action = "rage",        label = "G  灭杀员暴怒吼叫" },
-    { keyName = config.keys.placeTrap or "V", action = "placeTrap", label = "V  灭杀员现场布设捕鼠夹" },
+    { keyName = config.keys.placeTrap or "C", action = "placeTrap", label = (config.keys.placeTrap or "C") .. "  灭杀员现场布设捕鼠夹" },
     { keyName = config.keys.emoteMenu or "X",   action = "emoteMenu", label = "X  打开灭杀员动作菜单(再按1-8)" },
     { keyName = config.keys.modeMenu or "ZERO", action = "modeMenu",  label = "0  房主打开玩法选择菜单(大厅/局内)" },
     { keyName = config.keys.helpHint or "F1",   action = "helpHint",  label = "F1 显示/隐藏灭杀员键位速查卡" },
@@ -211,6 +211,9 @@ local function registerConsoleCommands()
                 ExecuteInGameThread(function() pcall(puppet.dumpExterminatorInfo) end)
             elseif cmd == "boss" then
                 ExecuteInGameThread(function() pcall(bossfight.logStatus) end)
+            elseif cmd == "bossmap" then
+                local target = tokens[2]
+                ExecuteInGameThread(function() pcall(puppet.launchBossMapFromLobby, target) end)
             elseif cmd == "gates" then
                 ExecuteInGameThread(function() pcall(puppet.probeMapGates) end)
             elseif cmd == "stats" then
@@ -279,6 +282,9 @@ local function registerConsoleCommands()
                 ExecuteInGameThread(function() pcall(dualtest.cmdStatus) end)
             elseif cmd == "help" then
                 util.log("战术技能命令 dgex trap（布设捕鼠夹） | dgex tactical（查看布夹状态） | dgex balance（查看多人局平衡档位）")
+                if config.lobbyBossShortcut ~= false then
+                    util.log("房主大厅直通：dgex bossmap <1|2|hideout_02|hideout_1b>")
+                end
                 ExecuteInGameThread(function() pcall(handleAction, "helpHint") end)
             elseif cmd == "nextcam" then
                 ExecuteInGameThread(function() pcall(handleAction, "previewNextCam") end)
@@ -312,7 +318,7 @@ local function registerConsoleCommands()
             elseif cmd == "reload" then
                 util.log("请在游戏内直接按 Ctrl+R 重载全部 Mod（避免在脚本回调内自重载触发 UE4SS 崩溃）")
             else
-                util.log("用法: dgex list | next | toggle | random | exterm | stop | dump | gates | boss | stats | huntfeel | tactical | balance | compat | mode | attack | kick | pickup | throw | light | rage | trap | emote [1-8] | help | nextcam | cam <tour|cage|burrow|van|pause> | waitstatus | setmode <random|normal|pick|clear> [名] | host [地图] | join [IP] | dualstatus")
+                util.log("用法: dgex list | next | toggle | random | exterm | stop | dump | gates | boss | bossmap <1|2|hideout_02|hideout_1b> | stats | huntfeel | tactical | balance | compat | mode | attack | kick | pickup | throw | light | rage | trap | emote [1-8] | help | nextcam | cam <tour|cage|burrow|van|pause> | waitstatus | setmode <random|normal|pick|clear> [名] | host [地图] | join [IP] | dualstatus")
             end
             return true
         end)

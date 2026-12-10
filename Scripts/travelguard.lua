@@ -78,7 +78,9 @@ end
 function M.onSeamlessTravelStart(reason)
     if S.mapLoading or _G.DGEX_MAP_LOADING then return end
     S.mapLoading = true
-    -- 提前预警时世界仍活跃，先释放本地相机再设置卸载标志。
+    -- 提前预警时世界仍活跃，先清理本地界面并释放相机，再设置卸载标志。
+    pcall(function() local ew = require("emotewheel"); ew.clearActive(false) end)
+    pcall(function() local al = require("alerts"); al.clearLocalContext() end)
     ctx.exitPreMatchWait(false, false)
     if not ctx.isActive() then
         pcall(coopscale.restore)

@@ -9,6 +9,7 @@ local M = {}
 
 local ST = {
     active = false,
+    activation = 0,
     myDriverName = nil,
     savedComps = {},       -- fullName -> { comp, vis, hidden }
     savedCustomDepth = {}, -- fullName -> { comp, customDepth }
@@ -225,8 +226,81 @@ local function maskTaskWidget(w, clsName)
     end
 end
 
+local function dismissLastPlayerLeftWidgets()
+    if not ST.active or _G.DGEX_MAP_LOADING or config.suppressLastRaccoonAlertForExterm == false then
+        return 0
+    end
+    local ok, widgets = pcall(FindAllOf, "UI_LastPlayerLeft_C")
+    if not ok or not widgets then return 0 end
+
+    local count = 0
+    for _, w in pairs(widgets) do
+        local name = fullNameOf(w)
+        if name and not name:find("Default__", 1, true) then
+            local inVp = false
+            pcall(function() inVp = (w:IsInViewport() == true) end)
+            local vis = 1
+            pcall(function() vis = tonumber(w:GetVisibility()) or 0 end)
+            if inVp or (vis ~= 1 and vis ~= 2) then
+                pcall(function() w:SetVisibility(1) end)
+                pcall(function() w:DestroyWidget() end)
+                pcall(function() w:RemoveFromParent() end)
+                count = count + 1
+            end
+        end
+    end
+    return count
+end
+
+local function onLastRaccoonAlert(selfParam)
+    if _G.DGEX_MAP_LOADING or not ST.active or config.suppressLastRaccoonAlertForExterm == false then return end
+    local ok, isLocal = pcall(function()
+        local pc = selfParam:get()
+        return isValidObj(pc) and pc:IsLocalPlayerController() == true
+    end)
+    if not ok or not isLocal then return end
+
+    dismissLastPlayerLeftWidgets()
+    if type(ExecuteInGameThreadWithDelay) == "function" then
+        local activation = ST.activation
+        local function sweep()
+            if _G.DGEX_STEALTH_DISPATCH == onLastRaccoonAlert and ST.activation == activation then
+                dismissLastPlayerLeftWidgets()
+            end
+        end
+        pcall(ExecuteInGameThreadWithDelay, 30, sweep)
+        pcall(ExecuteInGameThreadWithDelay, 120, sweep)
+    end
+    util.log("[Stealth][LastRaccoonAlert] 已屏蔽灭杀员端仅存浣熊提示 (OC_YouAreLastRaccoon)")
+end
+
+_G.DGEX_STEALTH_DISPATCH = onLastRaccoonAlert
+
+local function ensureLastRaccoonHook()
+    if _G.DGEX_MAP_LOADING or config.suppressLastRaccoonAlertForExterm == false then return end
+    if _G.DGEX_STEALTH_HOOKED or type(RegisterHook) ~= "function" then return end
+
+    local ok = pcall(RegisterHook,
+        "/Game/BP/BP_PlayerController.BP_PlayerController_C:OC_YouAreLastRaccoon",
+        function(selfParam)
+            if _G.DGEX_MAP_LOADING then return end
+            local dispatch = _G.DGEX_STEALTH_DISPATCH
+            if dispatch then pcall(dispatch, selfParam) end
+        end)
+    if ok then _G.DGEX_STEALTH_HOOKED = true end
+end
+
 function M.refresh()
-    if not ST.active then return end
+    if not ST.active or _G.DGEX_MAP_LOADING then return end
+
+    if config.suppressLastRaccoonAlertForExterm ~= false then
+        if not _G.DGEX_STEALTH_HOOKED then ensureLastRaccoonHook() end
+        local count = dismissLastPlayerLeftWidgets()
+        if count > 0 then
+            util.log("[Stealth][LastRaccoonAlert] 巡检清理灭杀员端仅存浣熊提示 count=%d", count)
+        end
+    end
+    if config.hideOtherRaccoonsUI == false then return end
 
     pcall(function()
         local raccoons = FindAllOf(config.raccoonClass)
@@ -293,10 +367,15 @@ function M.refresh()
 end
 
 function M.enter(myDriverName)
+    if _G.DGEX_MAP_LOADING then return end
     ST.active = true
+    ST.activation = ST.activation + 1
     ST.myDriverName = myDriverName
+    ensureLastRaccoonHook()
     M.refresh()
-    util.log("已启用灭杀员视角遮蔽（屏蔽其余浣熊名字、透视描边与位置标点）")
+    if config.hideOtherRaccoonsUI ~= false then
+        util.log("已启用灭杀员视角遮蔽（屏蔽其余浣熊名字、透视描边与位置标点）")
+    end
 end
 
 function M.exit()
@@ -331,7 +410,9 @@ function M.exit()
     ST.savedWidgets = {}
     ST.myDriverName = nil
     ST.active = false
-    util.log("已恢复浣熊名字与位置标记显示")
+    if config.hideOtherRaccoonsUI ~= false then
+        util.log("已恢复浣熊名字与位置标记显示")
+    end
 end
 
 function M.reset()

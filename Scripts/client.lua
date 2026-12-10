@@ -10,6 +10,7 @@ local anticamp = require("anticamp")
 local inputblock = require("inputblock")
 local coopscale = require("coopscale")
 local alerts = require("alerts")
+local emotewheel = require("emotewheel")
 local tactical = require("tactical")
 local balance = require("balance")
 local skills = require("skills")
@@ -1423,14 +1424,16 @@ local function enterClientMode(myPC, myPawn, exterm, isBossRelay)
     setLocalHatAndStaminaReset(myPawn, myPC, true)
     inputblock.block()
     setLocalGhostPhysics(myPawn, myName, exterm, true)
+    body.setDriverMeshFootstepMuted(myPawn, true, C)
     pcall(function() exterm:SetActorHiddenInGame(false) end)
 
-    if config.hideOtherRaccoonsUI ~= false then
+    if config.hideOtherRaccoonsUI ~= false or config.suppressLastRaccoonAlertForExterm ~= false then
         stealth.enter(myName)
     end
     alerts.setLocalContext(myPC, myPawn, exterm)
 
     C.active = true
+    emotewheel.setActive(C.myPawn, function(idx) M.triggerSkill("emote" .. tostring(idx)) end)
     skills.installFlashlightHooks()
     skills.setFlashlightDesired(exterm, false)
     util.log("客机伴随模式已激活: exterm=%s speed=%.1f", util.shortName(exName), exSpeed)
@@ -1443,7 +1446,14 @@ local function enterClientMode(myPC, myPawn, exterm, isBossRelay)
 end
 
 exitClientMode = function(skipWrites, isBossRelay)
+    local canClearLocalUI = not _G.DGEX_MAP_LOADING and isValidObj(C.myPawn)
+    emotewheel.clearActive(not canClearLocalUI)
     if not isBossRelay then balance.reset() end
+    if not skipWrites and not _G.DGEX_MAP_LOADING then
+        body.setDriverMeshFootstepMuted(C.myPawn, false, C)
+        skills.restoreStealthFootstepState(C.exterm)
+    end
+    C.savedAnimTickOpt = nil
     C.pendingWarpFlush = nil
     if skipWrites then inputblock.reset() else inputblock.restore() end
     if not skipWrites and isValidObj(C.myPawn) then
@@ -1498,11 +1508,11 @@ exitClientMode = function(skipWrites, isBossRelay)
 
     if skipWrites then
         anticamp.reset()
-        alerts.reset()
     else
         anticamp.endSession()
-        alerts.clearLocalContext()
     end
+    if canClearLocalUI then alerts.clearLocalContext() end
+    if skipWrites or not canClearLocalUI then alerts.reset() end
     C.campPenaltyApplied = false
     C.prevCarryHintActive = false
     C.prevHandHintActive = false
@@ -2493,6 +2503,7 @@ end
 function M.onMapLoading()
     exitClientPreMatchWait(false, true)
     exitClientMode(true) -- 同时清空多人局上下文
+    emotewheel.reset()
     anticamp.reset()
     coopscale.reset()
     alerts.reset()
@@ -2627,6 +2638,8 @@ function M.tick()
         return
     end
 
+    alerts.tickLocal()
+    emotewheel.tick()
     netbridge.tickClient(C.myPC)
     local stillAttached = false
     pcall(function()
@@ -2964,9 +2977,7 @@ function M.tick()
             if not isValidObj(myPS) and isValidObj(C.myPawn) then myPS = C.myPawn.PlayerState end
             if isValidObj(myPS) then coopscale.pruneEscapeHUD(myPS) end
         end)
-        if config.hideOtherRaccoonsUI ~= false then
-            stealth.refresh()
-        end
+        stealth.refresh()
     end
 end
 
