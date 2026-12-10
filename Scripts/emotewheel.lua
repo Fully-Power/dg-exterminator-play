@@ -81,17 +81,20 @@ local function readSelectedIndex0(pawn)
     local menu = pawn.EmoteRadialMenu
     if not isValidObj(menu) then return nil, false end
     local radial = menu.RadialMenu
+    local outsideDeadzone = false
     if isValidObj(radial) then
-        local ok, deadzone, index = pcall(function() return radial.bInDeadzone, radial.Index end)
+        local ok, deadzone = pcall(function() return radial.bInDeadzone end)
         if ok then
             if deadzone == true then return nil, true end
-            if isWheelIndex(index) then return index, true end
+            outsideDeadzone = deadzone == false
+            local okIndex, index = pcall(function() return radial.Index end)
+            if okIndex and isWheelIndex(index) then return index, true, outsideDeadzone end
         end
     end
     local out = { OutIndex = -1, Valid = false }
     local ok = pcall(function() menu:GetSelectedOption(out) end)
-    if ok and out.Valid == true and isWheelIndex(out.OutIndex) then return out.OutIndex, true end
-    return nil, true
+    if ok and out.Valid == true and isWheelIndex(out.OutIndex) then return out.OutIndex, true, outsideDeadzone end
+    return nil, true, outsideDeadzone
 end
 
 local function fireExtermEmote(idx1, source)
@@ -217,22 +220,16 @@ dispatch = function(name, selfParam, ...)
 end
 _G.DGEX_EMOTEWHEEL_DISPATCH = dispatch
 
-function M.clearActive(skipWidgetCalls)
-    local pawn = W.pawn
-    W.session = W.session + 1
-    W.active, W.pawn, W.pawnName, W.triggerFn = false, nil, nil, nil
-    W.lastTriggerClock, W.lastTriggerIdx = -math.huge, nil
-    clearWheelState()
-    if skipWidgetCalls or _G.DGEX_MAP_LOADING or not isValidObj(pawn) then return end
-    local okOpen, wasOpen = pcall(hasOpenWheel, pawn)
-    if not okOpen or not wasOpen then return end
+local function closeWheelAndRestoreInput(pawn)
+    if _G.DGEX_MAP_LOADING or not isValidObj(pawn) then return end
     pcall(function() pawn:DestroyEmoteRadialMenu(true) end)
+    if _G.DGEX_MAP_LOADING then return end
     pcall(function() pawn.EmoteMenuOpen = false end)
     pcall(function() pawn.MoveLocked = false end)
 
     local okPC, pc = pcall(function()
         local controller = pawn:GetController()
-        if isValidObj(controller) and controller:IsLocalPlayerController() then return controller end
+        if isValidObj(controller) and controller:IsLocalPlayerController() == true then return controller end
     end)
     if not okPC or not pc then return end
     pcall(function() pc.bShowMouseCursor = false end)
@@ -241,6 +238,43 @@ function M.clearActive(skipWidgetCalls)
         local wbl = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
         if isValidObj(wbl) then wbl:SetInputMode_GameOnly(pc, false) end
     end)
+end
+
+function M.isWheelOpen()
+    if not isEnabled() or not isValidObj(W.pawn) then return false end
+    local ok, open = pcall(hasOpenWheel, W.pawn)
+    return ok and open == true
+end
+
+function M.handleLeftClick()
+    if config.nativeEmoteWheelLeftClick == false or not M.isWheelOpen() then return false end
+
+    local pawn = W.pawn
+    local ok, index, _, outsideDeadzone = pcall(readSelectedIndex0, pawn)
+    local idx0 = ok and index or nil
+    if idx0 == nil and outsideDeadzone and isWheelIndex(W.selectedIndex0) then
+        idx0 = W.selectedIndex0
+    end
+
+    closeWheelAndRestoreInput(pawn)
+    clearWheelState()
+    if idx0 ~= nil then
+        fireExtermEmote(idx0 + 1, "LeftClickWheel")
+    else
+        util.log("[EmoteWheel] 原生 V 轮盘左键点击死区，已取消关闭")
+    end
+    return true
+end
+
+function M.clearActive(skipWidgetCalls)
+    local pawn = W.pawn
+    W.session = W.session + 1
+    W.active, W.pawn, W.pawnName, W.triggerFn = false, nil, nil, nil
+    W.lastTriggerClock, W.lastTriggerIdx = -math.huge, nil
+    clearWheelState()
+    if skipWidgetCalls or _G.DGEX_MAP_LOADING or not isValidObj(pawn) then return end
+    local okOpen, wasOpen = pcall(hasOpenWheel, pawn)
+    if okOpen and wasOpen then closeWheelAndRestoreInput(pawn) end
 end
 
 function M.setActive(pawn, triggerFn)

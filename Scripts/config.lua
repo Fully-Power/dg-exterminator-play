@@ -5,7 +5,7 @@ local config = {
     -- 第一部分：房主 / 玩家常用玩法配置（可按开黑习惯自由调整）
     -- ======================================================================
 
-    version = "1.3.4",
+    version = "1.3.5",
 
     protocolVersion = 111, -- 联机握手使用的 FRotator.Roll 协议号（1..359）。
 
@@ -31,6 +31,7 @@ local config = {
     contextualHints = true,
 
     nativeEmoteWheel = true, -- 灭杀员按原生 V 打开表情轮盘，适配全部 8 个灭杀员动作并隐藏浣熊表情；仍保留 X+1~8 兼容入口
+    nativeEmoteWheelLeftClick = true, -- V 轮盘打开时由 Mod 接管左键确认或死区取消
 
     -- 未启用对抗支持的 Boss 图进图时回退原版合作。
     fallbackVanillaOnBossMaps = true,
@@ -130,6 +131,8 @@ local config = {
         attackConeDeg       = 80.0,   -- 抓捕/攻击前方扇形半角（±80°，贴脸 <=150cm 360° 必锁）
         kickRange           = 260.0,  -- 踢击有效距离（厘米）
         kickConeDeg         = 75.0,   -- 踢击前方扇形半角（±75°，贴脸 <=120cm 必中）
+        useReplicatedKickLaunch = true, -- 踢击/暴怒甩飞使用原生可靠 RPC OC_LaunchCharacter_Int，确保客机浣熊在联机中真正被踢飞并脱离爬墙
+        kickStunSec = 0.0, -- 可选：踢中浣熊时的额外短暂击晕秒数，默认 0.0 仅击飞不改平衡，由玩家确认后再调
         throwRange          = 1050.0, -- 扔道具前方辅助锁敌距离（厘米）
         throwConeDeg        = 38.0,   -- 扔道具前方辅助锁敌半角（±38°；范围外按朝向直线投掷）
         attackType          = 0,      -- AttackType 枚举值（0/1/2 可按需调）

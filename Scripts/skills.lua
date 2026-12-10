@@ -1289,8 +1289,22 @@ local function replaySuppressedKick(exterm)
     end
 end
 
+local function launchRaccoonReplicated(r, vel, beforeLegacyLaunch)
+    if _G.DGEX_MAP_LOADING then return false end
+    if not config.skills or config.skills.useReplicatedKickLaunch ~= false then
+        local okInt = pcall(function() r:OC_LaunchCharacter_Int(vel) end)
+        if okInt then return true, "OC_LaunchCharacter_Int" end
+        local okRPC = pcall(function() r:OC_LaunchCharacter(vel) end)
+        if okRPC then return true, "OC_LaunchCharacter" end
+    end
+    if beforeLegacyLaunch then pcall(beforeLegacyLaunch) end
+    local ok = pcall(function() r:LaunchCharacter(vel, true, true) end)
+    return ok, "LaunchCharacter"
+end
+
 --- 2. 踢击 / 踢飞障碍物与前方浣熊
 function M.kick(exterm, driverName, currentYaw, driverPawn, onKickWindowStart)
+    if _G.DGEX_MAP_LOADING then return false end
     if not isValidObj(exterm) then
         util.notify("技能失败：当前没有控制中的灭杀员")
         return false
@@ -1428,31 +1442,22 @@ function M.kick(exterm, driverName, currentYaw, driverPawn, onKickWindowStart)
                         local inRange = (dist2D <= kickRange and dz >= -280.0 and dz <= 180.0)
                         local inCone = (dot >= minDot or dist2D <= pointBlank)
                         if not imm and inRange and inCone then
-                            local mm, climbing, ragdolled = -1, false, false
+                            local cmc, mm, climbing, ragdolled = nil, -1, false, false
                             pcall(function()
-                                local cmc = r.CharacterMovement
-                                if isValidObj(cmc) then
-                                    mm = cmc.MovementMode or -1
-                                    if mm == 5 or mm == 6 then
-                                        climbing = true
-                                        pcall(function() r["isClimbing?"] = false end)
-                                        pcall(function() cmc:SetMovementMode(3, 0) end)
-                                    end
-                                end
+                                cmc = r.CharacterMovement
+                                if isValidObj(cmc) then mm = cmc.MovementMode or -1 end
                             end)
-                            pcall(function()
-                                if r["isClimbing?"] == true then
-                                    climbing = true
-                                    r["isClimbing?"] = false
-                                end
-                            end)
+                            climbing = mm == 5 or mm == 6
+                            pcall(function() climbing = climbing or r["isClimbing?"] == true end)
                             pcall(function()
                                 if r.bIsCrouched == true then r:UnCrouch(false) end
                             end)
                             pcall(function() ragdolled = (r.Ragdolled == true) end)
                             local kickVel = { X = ux * 850.0, Y = uy * 850.0, Z = 380.0 }
-                            local launched = pcall(function()
-                                r:LaunchCharacter(kickVel, true, true)
+                            local launched, launchVia = launchRaccoonReplicated(r, kickVel, function()
+                                -- 原生 RPC 会在拥有端按 MovementMode 脱墙，旧版回退才需要手动清理。
+                                if climbing then pcall(function() r["isClimbing?"] = false end) end
+                                if mm == 5 or mm == 6 then pcall(function() cmc:SetMovementMode(3, 0) end) end
                             end)
                             if ragdolled then
                                 pcall(function()
@@ -1462,11 +1467,15 @@ function M.kick(exterm, driverName, currentYaw, driverPawn, onKickWindowStart)
                                     end
                                 end)
                             end
-                            if launched or ragdolled then
-                                kickedCount = kickedCount + 1
-                                util.log("[KickDiag] 踢飞 %s d2=%.0f dz=%.0f dot=%.2f mm=%d climb=%s ragdoll=%s ok=%s",
-                                    util.shortName(rFull), dist2D, dz, dot, mm, tostring(climbing), tostring(ragdolled), tostring(launched))
+                            if type(sk.kickStunSec) == "number" and sk.kickStunSec > 0.05 and not ragdolled then
+                                pcall(function()
+                                    r:KnockOutRaccoon(sk.kickStunSec, { X = ux, Y = uy, Z = 0.35 }, 750.0, true, exterm, true, true, false, 0)
+                                end)
                             end
+                            if launched or ragdolled then kickedCount = kickedCount + 1 end
+                            util.log("[KickDiag] 踢飞 %s d2=%.0f dz=%.0f dot=%.2f mm=%d climb=%s ragdoll=%s ok=%s via=%s stun=%.2f",
+                                util.shortName(rFull), dist2D, dz, dot, mm, tostring(climbing), tostring(ragdolled),
+                                tostring(launched), tostring(launchVia), tonumber(sk.kickStunSec) or 0.0)
                         elseif dist2D <= 400.0 then
                             local mm = -1
                             pcall(function()
@@ -2633,6 +2642,7 @@ end
 
 --- 5. 暴怒吼叫 / 强力挣脱（被浣熊扑咬或被道具打晕时，可立即甩开敌方浣熊并解除硬直）
 function M.rage(exterm, ctrl, driverName)
+    if _G.DGEX_MAP_LOADING then return false end
     if not isValidObj(exterm) then
         util.notify("技能失败：当前没有控制中的灭杀员")
         return false
@@ -2718,8 +2728,8 @@ function M.rage(exterm, ctrl, driverName)
                         local d = math.sqrt(dx * dx + dy * dy)
                         if d > 1.0 then ux, uy = dx / d, dy / d end
                     end
-                    r:LaunchCharacter({ X = ux * 680.0, Y = uy * 680.0, Z = 340.0 }, true, true)
-                    flung = flung + 1
+                    local launched = launchRaccoonReplicated(r, { X = ux * 680.0, Y = uy * 680.0, Z = 340.0 })
+                    if launched then flung = flung + 1 end
                 end)
             end
         end

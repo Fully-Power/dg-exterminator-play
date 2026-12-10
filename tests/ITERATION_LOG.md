@@ -828,3 +828,10 @@
 - 改动文件：`Scripts/{config,stealth,alerts,skills,exterm_body,lobbyflow,emotewheel,hints,travelguard,puppet,client,main}.lua`，`tests/{DualAutoQA/Scripts/main.lua,verify_v134_playtest_fixes.ps1}`。
 - 验收：`verify_v134_playtest_fixes.ps1` 27/27 PASS（3 轮独立主/客机 + 大厅直通 `Map_Hideout_02`/`Map_Hideout_1B` + 进度存档零改动 + 0 Lua 异常 + 0 新增 `.dmp`），实机 `Shot ShowUI` 截屏已核验亮青/橙弧与 8 槽中文 `V` 轮盘。
 - 证据：`tests/evidence/v1.3.4/v134_playtest_fixes_20261210_170319/REPORT.md`
+
+## v1.3.5 (proto=111) — 2026-12-10 修复 V 轮盘左键确认与 H/G 客机浣熊联机踢飞
+- 主题：修复 Match 2 实测 2 项 P1（`V` 表情轮盘左键点选动作无响应；`H` 踢客机浣熊及 `G` 暴怒甩飞在联机下无位移）。
+- 根因（已证实）：原版 `V` 轮盘靠左键 `Pickup Item / Stand` 确认选区（`BP_Raccoon.cpp:L2888`），被 `inputblock.lua` 与 `main.lua` 光标判断双重吞掉；`skills.lua` 在服务端直接调 `LaunchCharacter` 不会同步到远程客机浣熊，原版可靠 RPC 为 `OC_LaunchCharacter_Int`（`BP_Raccoon.cpp:L25936`）。
+- 改动：`Scripts/{config,emotewheel,main,dualtest,skills}.lua`，`tests/{DualAutoQA/Scripts/main.lua,verify_v135_wheel_and_kick.ps1}`；新增开关 `nativeEmoteWheelLeftClick = true`、`skills.useReplicatedKickLaunch = true`、`skills.kickStunSec = 0.0`（不擅改平衡）。
+- 审查与验收：独立 Codex `-Mode Review` 无 Blocker/High；`verify_v135_wheel_and_kick.ps1` 3 轮独立双开 **12/12 ALL_PASS**（主/客机 `V` 轮盘左键选空槽 5 与死区取消、0 误挥，`OC_LaunchCharacter_Int` 在客机与房主端实测瞬时水平初速均精确达 `850 cm/s`，0 Lua 异常，0 新增 `.dmp`）。
+- 证据：`tests/evidence/v1.3.5/v135_wheel_and_kick_20261210_182206/REPORT.md`

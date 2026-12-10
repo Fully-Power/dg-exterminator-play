@@ -4295,6 +4295,105 @@ local function handleCommand(cmd)
         end
         writeResult(string.format("V134_BOSS_CHECK world=%s ex=%d joe=%d dyn=%s unlock=%s mission=%s",
             wName, exCnt, joeCnt, tostring(hasDyn), tostring(hasUnlock), curMission))
+
+    elseif cmd == "V135_MY_POS" then
+        local myPawn = nil
+        pcall(function() myPawn = pc.Pawn end)
+        local x, y, z, vx, vy, vz = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+        local ok = false
+        if isValid(myPawn) then
+            ok = pcall(function()
+                local l = myPawn:K2_GetActorLocation()
+                x, y, z = l.X, l.Y, l.Z
+                local cmc = myPawn.CharacterMovement
+                if isValid(cmc) and cmc.Velocity then
+                    vx, vy, vz = cmc.Velocity.X, cmc.Velocity.Y, cmc.Velocity.Z
+                end
+            end)
+        end
+        writeResult(string.format("V135_MY_POS ok=%s pos=%.1f,%.1f,%.1f vel=%.1f,%.1f,%.1f", tostring(ok), x, y, z, vx, vy, vz))
+
+    elseif cmd == "V135_STAGE_KICK_PAIR" then
+        local exterm, racs = getExtermAndRaccoons()
+        local driver, enemy = getEnemyAndDriverRaccoon(exterm, racs)
+        local ok, err = false, "missing"
+        if isValid(exterm) and isValid(driver) and isValid(enemy) then
+            ok, err = pcall(function()
+                -- Place enemy cleanly 130cm in front of Exterminator in open farmyard
+                local exLoc = exterm:K2_GetActorLocation()
+                local exRot = exterm:K2_GetActorRotation()
+                local rad = math.rad(exRot.Yaw or 0.0)
+                local fx, fy = math.cos(rad), math.sin(rad)
+                local tx = exLoc.X + fx * 130.0
+                local ty = exLoc.Y + fy * 130.0
+                local tz = exLoc.Z - 105.0
+                pcall(function() enemy:SetIsHiding_Int(false) end)
+                pcall(function() enemy.IsHiding = false end)
+                -- Use native Warp Raccoon to Position Int so Client owning pawn ACTUALLY moves to the staged position!
+                local warped = pcall(function() enemy["Warp Raccoon to Position Int"](enemy, { X = tx, Y = ty, Z = tz }) end)
+                if not warped then
+                    enemy:K2_SetActorLocation({ X = tx, Y = ty, Z = tz }, false, {}, true)
+                    syncTeleport(enemy, true)
+                end
+            end)
+        end
+        writeResult(string.format("V135_STAGE_KICK_PAIR ok=%s err=%s", tostring(ok), tostring(err)))
+
+    elseif cmd == "V135_TEST_WHEEL_LEFTCLICK" then
+        local myPawn = nil
+        pcall(function() myPawn = pc.Pawn end)
+        if not isValid(myPawn) then
+            writeResult("V135_WHEEL_CLICK_ERR no_pawn")
+            return
+        end
+        pcall(function() myPawn:CreateEmoteRadialMenu() end)
+        if type(ExecuteInGameThreadWithDelay) == "function" then
+            ExecuteInGameThreadWithDelay(180, function()
+                local menu, radial = nil, nil
+                pcall(function() menu = myPawn.EmoteRadialMenu end)
+                if isValid(menu) then pcall(function() radial = menu.RadialMenu end) end
+                -- Force wedge to Slot 5 (index 4 = "庆祝", originally empty) right before wheelclick
+                pcall(function()
+                    if isValid(radial) then
+                        radial.bInDeadzone = false
+                        radial.Index = 4
+                    end
+                end)
+                execCmd(pc, "dgex wheelclick")
+                ExecuteInGameThreadWithDelay(220, function()
+                    local open1, lock1, cur1 = "?", "?", "?"
+                    pcall(function() open1 = tostring(myPawn.EmoteMenuOpen) end)
+                    pcall(function() lock1 = tostring(myPawn.MoveLocked) end)
+                    pcall(function() cur1 = tostring(pc.bShowMouseCursor) end)
+                    writeResult(string.format("V135_WHEEL_CLICK_SLOT open=%s moveLock=%s cursor=%s", open1, lock1, cur1))
+
+                    -- Now test Deadzone Left-Click cancel (must close wheel cleanly without triggering emote or attack)
+                    ExecuteInGameThreadWithDelay(300, function()
+                        pcall(function() myPawn:CreateEmoteRadialMenu() end)
+                        ExecuteInGameThreadWithDelay(150, function()
+                            local menu2, radial2 = nil, nil
+                            pcall(function() menu2 = myPawn.EmoteRadialMenu end)
+                            if isValid(menu2) then pcall(function() radial2 = menu2.RadialMenu end) end
+                            pcall(function()
+                                if isValid(radial2) then
+                                    radial2.bUseCustomInput = true
+                                    radial2.CustomInput = { X = 0.0, Y = 0.0 }
+                                    radial2.bInDeadzone = true
+                                end
+                            end)
+                            execCmd(pc, "dgex wheelclick")
+                            ExecuteInGameThreadWithDelay(200, function()
+                                local open2, lock2, cur2 = "?", "?", "?"
+                                pcall(function() open2 = tostring(myPawn.EmoteMenuOpen) end)
+                                pcall(function() lock2 = tostring(myPawn.MoveLocked) end)
+                                pcall(function() cur2 = tostring(pc.bShowMouseCursor) end)
+                                writeResult(string.format("V135_WHEEL_CLICK_DEADZONE open=%s moveLock=%s cursor=%s", open2, lock2, cur2))
+                            end)
+                        end)
+                    end)
+                end)
+            end)
+        end
     end
 end
 

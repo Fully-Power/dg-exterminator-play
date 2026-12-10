@@ -189,6 +189,7 @@ end
 
 --- 双开模式前台焦点防串键检查：正常单开始终返回 true
 function M.shouldHandleKey(ue4ssKeyName, actionName)
+    if _G.DGEX_MAP_LOADING then return false end
     if not ROLE then return true end
 
     -- 第 1 层：如果引擎已明确报告本窗口在后台，直接拦截
@@ -201,7 +202,13 @@ function M.shouldHandleKey(ue4ssKeyName, actionName)
         return false
     end
 
-    -- 第 2 层：利用 APlayerController 原生硬件输入状态（Windows 仅向当前聚焦窗口投递 WM_KEYDOWN / WM_LBUTTONDOWN）
+    -- 第 2 层：Slate 可能先接收轮盘左键，导致 PC 查不到按键状态。
+    if actionName == "attackMouse" and D.appFocused ~= false and config.nativeEmoteWheelLeftClick ~= false then
+        local ok, wheelOpen = pcall(function() return require("emotewheel").isWheelOpen() end)
+        if ok and wheelOpen == true then return true end
+    end
+
+    -- 利用 APlayerController 原生硬件输入状态（Windows 仅向当前聚焦窗口投递 WM_KEYDOWN / WM_LBUTTONDOWN）。
     local ueKey = toUEKeyName(ue4ssKeyName)
     local pc = util.findLocalPC()
     if ueKey and isValidObj(pc) then

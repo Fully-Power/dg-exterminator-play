@@ -7,6 +7,7 @@ local puppet = require("puppet")
 local client = require("client")
 local netbridge = require("netbridge")
 local dualtest = require("dualtest")
+local emotewheel = require("emotewheel")
 local hints = require("hints")
 local compatcheck = require("compatcheck")
 local telemetry = require("telemetry")
@@ -52,7 +53,7 @@ if config.preMatchWait and config.preMatchWait.enabled ~= false then
 end
 
 local function runLocalOrClientSkill(action)
-    if action == "placeTrap" and _G.DGEX_MAP_LOADING then return end
+    if _G.DGEX_MAP_LOADING then return end
     if client.isActive() then
         client.triggerSkill(action)
     elseif puppet.isLocalExterminator() then
@@ -98,6 +99,7 @@ local function handleAction(action)
     elseif action == "dumpInfo" then
         puppet.dumpExterminatorInfo()
     elseif action == "attackMouse" then
+        if emotewheel.handleLeftClick() then return end
         if not isMouseCursorShown() then
             runLocalOrClientSkill("attack")
         end
@@ -272,6 +274,8 @@ local function registerConsoleCommands()
                 else
                     ExecuteInGameThread(function() pcall(handleAction, "emoteMenu") end)
                 end
+            elseif cmd == "wheelclick" then
+                ExecuteInGameThread(function() pcall(emotewheel.handleLeftClick) end)
             elseif cmd == "host" then
                 local mapArg = tokens[2]
                 ExecuteInGameThread(function() pcall(dualtest.cmdHost, mapArg) end)
@@ -318,7 +322,7 @@ local function registerConsoleCommands()
             elseif cmd == "reload" then
                 util.log("请在游戏内直接按 Ctrl+R 重载全部 Mod（避免在脚本回调内自重载触发 UE4SS 崩溃）")
             else
-                util.log("用法: dgex list | next | toggle | random | exterm | stop | dump | gates | boss | bossmap <1|2|hideout_02|hideout_1b> | stats | huntfeel | tactical | balance | compat | mode | attack | kick | pickup | throw | light | rage | trap | emote [1-8] | help | nextcam | cam <tour|cage|burrow|van|pause> | waitstatus | setmode <random|normal|pick|clear> [名] | host [地图] | join [IP] | dualstatus")
+                util.log("用法: dgex list | next | toggle | random | exterm | stop | dump | gates | boss | bossmap <1|2|hideout_02|hideout_1b> | stats | huntfeel | tactical | balance | compat | mode | attack | kick | pickup | throw | light | rage | trap | emote [1-8] | wheelclick | help | nextcam | cam <tour|cage|burrow|van|pause> | waitstatus | setmode <random|normal|pick|clear> [名] | host [地图] | join [IP] | dualstatus")
             end
             return true
         end)
