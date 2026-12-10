@@ -116,7 +116,7 @@ try {
         }
 
         # 2) Top-level safe scripts & docs (strictly exclude latest.json & gitee_config.json)
-        foreach ($top in @('deploy.ps1','launch_dual_test.ps1','installer_template.bat','HANDOFF.md','enabled.txt','maps_support.md')) {
+        foreach ($top in @('AGENTS.md','deploy.ps1','launch_dual_test.ps1','installer_template.bat','HANDOFF.md','enabled.txt','maps_support.md')) {
             $sp = Join-Path $Ws $top
             if (Test-Path $sp) { Copy-Item $sp (Join-Path $stageDir $top) -Force }
         }
@@ -124,10 +124,17 @@ try {
         # 3) Safe tests/ scripts & docs (so PC2 3090 can run exact tests for this commit!)
         $dstTests = Join-Path $stageDir 'tests'
         New-Item -ItemType Directory -Path $dstTests -Force | Out-Null
+        $srcTestSet = @{}
         Get-ChildItem -Path $TestsDir -File | Where-Object {
             ($_.Extension -in @('.ps1','.md')) -and ($_.Name -notmatch 'gitee_config|secret|token')
         } | ForEach-Object {
+            $srcTestSet[$_.Name] = $true
             Copy-Item $_.FullName (Join-Path $dstTests $_.Name) -Force
+        }
+        Get-ChildItem -Path $dstTests -File -ErrorAction SilentlyContinue | Where-Object {
+            $_.Extension -in @('.ps1','.md')
+        } | ForEach-Object {
+            if (-not $srcTestSet.ContainsKey($_.Name)) { Remove-Item $_.FullName -Force }
         }
 
         # 4) tests/DualAutoQA/Scripts/main.lua
@@ -138,14 +145,21 @@ try {
             Copy-Item $qaMain (Join-Path $dstQa 'main.lua') -Force
         }
 
-        # 5) tests/autopilot/ & tests/pc2_qa_node/ (ONLY .ps1 & .md — NEVER .lock, .json, .git_staging!)
-        foreach ($sub in @('autopilot','pc2_qa_node')) {
+        # 5) tests/autopilot/, tests/pc2_qa_node/ & tests/archive/ (ONLY .ps1 & .md — NEVER .lock, .json, .git_staging!)
+        foreach ($sub in @('autopilot','pc2_qa_node','archive')) {
             $srcSub = Join-Path $TestsDir $sub
             if (Test-Path $srcSub) {
                 $dstSub = Join-Path $dstTests $sub
                 New-Item -ItemType Directory -Path $dstSub -Force | Out-Null
+                $subSet = @{}
                 Get-ChildItem -Path $srcSub -File | Where-Object { $_.Extension -in @('.ps1','.md') } | ForEach-Object {
+                    $subSet[$_.Name] = $true
                     Copy-Item $_.FullName (Join-Path $dstSub $_.Name) -Force
+                }
+                Get-ChildItem -Path $dstSub -File -ErrorAction SilentlyContinue | Where-Object {
+                    $_.Extension -in @('.ps1','.md')
+                } | ForEach-Object {
+                    if (-not $subSet.ContainsKey($_.Name)) { Remove-Item $_.FullName -Force }
                 }
             }
         }
@@ -156,7 +170,7 @@ try {
             if (Test-Path $fp) { Remove-Item $fp -Force -ErrorAction SilentlyContinue }
         }
 
-        & $git add -- Scripts deploy.ps1 launch_dual_test.ps1 installer_template.bat HANDOFF.md enabled.txt maps_support.md tests 2>$null
+        & $git add -A -- Scripts AGENTS.md deploy.ps1 launch_dual_test.ps1 installer_template.bat HANDOFF.md enabled.txt maps_support.md tests 2>$null
         & $git reset -- latest.json gitee_config.json 2>$null
 
         $staged = & $git diff --cached --name-only

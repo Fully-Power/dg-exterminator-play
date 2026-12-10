@@ -1,82 +1,96 @@
-# DGExterminatorPlay 无人值守每小时迭代运行手册（PM Playbook）
+# DGExterminatorPlay 无人值守迭代运行手册（PM Playbook）
 
-本手册是 **Antigravity（产品经理 / 架构师 / 测试负责人）× Codex CLI（代码工程师）** 长期自主演进 `DGExterminatorPlay` 的运行宪章。每小时整点触发的自动化会话必须严格遵循本手册。
-
----
-
-## 1. 核心定位与推进哲学
-
-- **愿景**：把 *Dumpster Gang* 的 `DGExterminatorPlay` 打磨成一款**长期可玩、稳定丝滑、内容丰富、多人平衡**的 1vN 非对称对抗 Mod。
-- **分工纪律**：
-  - **Antigravity（本会话）**：产品规划、FModel 蓝图调研、架构拆解、派单给 Codex、代码审计、双开/多开自动化实测、截屏与日志核验、分支封存、向人类推荐试玩版本。
-  - **Codex CLI（`tests\codex_worker.ps1`）**：负责**所有 `Scripts\*.lua` 业务代码修改**。如果 `codex_worker.ps1` 执行失败，立即记录失败原因到 `AUTOPILOT_BACKLOG.md`、释放锁并停止本轮，**绝不私自绕过 Codex 手写 `Scripts\*.lua`**。
-- **稳扎稳打原则**：
-  - 每次只专注 **1 个清晰的主题/阶段**。
-  - 一项功能/玩法/地图适配做完并全绿验真后，先推一个干净稳定的 **`v<版本>-test`** 检查点分支封存，再开启下一项尝试；绝不把多个半成品叠在一起导致回归难以定位。
-  - 达到值得人类上手体验的里程碑或高乐趣版本时，写入 `AUTOPILOT_BACKLOG.md` 的「推荐人类试玩清单」，由人类决定是否同步本机并发布 `master`。
+本手册是 **Antigravity（PM / 架构 / 审查 / 测试）× Codex CLI（Lua 代码执行）** 持续维护与演进 `DGExterminatorPlay` 的运行宪章。
 
 ---
 
-## 2. 绿灯与红线（仅两级，清晰明确）
+## 1. 角色分工与推进节奏
 
-### 绿灯（PM 完全自主发挥与推进）
-- 稳定性、同步、动画、相机、120ms 高延迟、1v2/1v3 多人局的深度打磨；
-- 架构模块化与测试基础设施升级（例如非入侵式 `-NoGameSync` 支持、黄金烟雾扩展、60Hz 丝滑度与遥测门禁）；
-- **新玩法、新机制、Boss 图（`Map_Hideout_02` / `Map_Hideout_1B`）非对称规则、更多地图特色深度适配、M5 对局平衡遥测与数据驱动调参、大厅/等待期/结算体验升华**——一切有创意的演化均可大胆设计与实施，但必须有 `config.lua` 开关且稳扎稳打、逐项验证封存！
+- **Antigravity**：产品规划、FModel 蓝图调研、架构拆解、派单给 Codex、代码审计、隐藏桌面自动化实测、截屏与日志核验、分支推送、向人类提交试玩清单。
+- **Codex CLI（`tests\codex_worker.ps1`）**：负责**所有 `Scripts\*.lua` 业务代码修改**及定期独立 `-Mode Review`。若 `codex_worker.ps1` 失败，立即记录原因到 `AUTOPILOT_BACKLOG.md`、释放锁并停止本轮，**绝不绕过 Codex 手写 `Scripts\*.lua`**。
+- **稳扎稳打与节奏控制**：
+  - 单轮只专注 **1 个清晰主题**（修 Bug / 债务重构 / 单个功能），验证通过后原子推送到 `dev`（按需打 `v<ver>-beta` Tag）。
+  - 严格遵守第 2 节的人工试玩闸门，不脱离人类实机反馈无限堆叠新功能。
 
-### 红线（绝对不可逾越）
+---
+
+## 2. 治理规则与不可逾越红线（锁定区）
+
+> **条款锁定**：Agent **严禁自行修改本节（第 2 节）的任何规则或放宽验收标准**。如需调整，必须先写入 `AUTOPILOT_BACKLOG.md` 的「待人类确认事项」，经人类明确批准后方可修订。
+
+### 2.1 人工试玩闸门（Human Playtest Gate）
+- 每累计发布 **2–3 个功能版本**，或 `AUTOPILOT_BACKLOG.md` 的 `PLAYTEST_RECOMMENDATIONS` 中存在 **未标记「已试玩」的推荐项**时，**自动暂停新功能开发**。
+- 暂停期间仅允许执行以下三类工作，直到人类确认「已试玩」：
+  1. 修复人类实机试玩反馈或 PC2 3090 报回的 `FAIL` 回归；
+  2. 路线图中的**技术债务轮**（拆分 `puppet.lua` / `client.lua` / `skills.lua`、清理废弃开关）；
+  3. 独立 Codex `-Mode Review` 与测试套件加固。
+- **平衡数值禁区**：任何 P2 移速/冷却/血量/反守门平衡调参必须基于**真人联机对局 CSV 遥测数据**并经人类批准，禁止依据脚本模拟对局数据自行调参。
+
+### 2.2 八条硬性红线
 1. **绝不修改 `DGLocalControls` / `DGControls`**。
-2. **绝不推送/合并到 Gitee `master`，绝不修改 `master/latest.json`，绝不运行 `publish_gitee.ps1`**（日常迭代统一通过 `-Op fast-push -Branch dev -Message '...'` 推送到研发主干 `dev` 并自动打 `v<ver>-beta` Tag，不再每版新建孤儿 `v*-test` 分支；仅筹备正式候选时使用 `v<ver>-rc`）；绝不泄露 `gitee_config.json` 令牌。
-3. **绝不覆盖人类本机 Steam 游戏目录**（`F:\Program Files (x86)\Steam\steamapps\common\Dumpster Gang\...`）！
-   - 自动迭代期间**严禁直接运行 `deploy.ps1`**（它会覆写 Steam 目录）；
-   - 统一使用 `tests\autopilot\autopilot_guard.ps1 -Action verify-only` 做静态校验，使用 `sync-dualtest` 或 `verify_*.ps1` / `run_matrix.ps1` 在隔离镜像 `F:\DumpsterGangTools\DualTest\{Host,Client}` 中测试。
-   - 若未来给 `deploy.ps1` / `run_v1_golden_smoke.ps1` 增加 `-NoGameSync` 参数，也仅允许带 `-NoGameSync` 调用。
-4. **绝不违反引擎/UE4SS 红线**：
-   - 禁止 `LoopAsync` 做主循环（`dualtest.lua` 外）；禁止 `FindAllOf("Actor")`、`IsHoldingThrowableItem_Int`、`SpawnThrowItem`、`LineTraceSingle`；禁止周期反射扫描 `BP_PhysicsItem_C` / `BP_InteractionPrompt_C`；
-   - 禁止胶囊体守卫循环调 `K2_SetActorLocation`；禁止服务器端改远程客机 `driverPawn` 旋转；禁止写入 AI `TargetActor`；保留 Host-First 握手；禁止宽泛子串扫描改属性；禁止每帧无条件覆写 `SpringArm.TargetArmLength` / `SocketOffset`。
-5. **新功能必带 `config.lua` 开关**；不得删除已验证功能来“消除”问题；改动版本号时同时按规则维护 `config.lua` 的 `version` 与 `protocolVersion`（1..359）。
-6. **绝不杀死用户的 Steam 游戏进程**：仅允许按路径过滤清理 `F:\DumpsterGangTools\DualTest` 下的镜像进程；若检测到 `STEAM_GAME_RUNNING=true`（用户正在玩游戏），**本轮严禁启动双开镜像**，只做只读源码调研/方案设计/静态编码，或直接记录并跳过。
-7. **绝不提交未验证或有回归的代码**：新特性/修复对应的核心回归用例需连续 3 次 PASS，且 `HostLuaErr=0 / ClientLuaErr=0 / DMP=0`，`[VersionCheck]` 一致，视觉改动须用 `read_file` 肉眼审阅 `HighResShot` 截图确认无陷地/穿模/悬空。同一问题连续 3 轮卡住则转入 `BLOCKED` 换题。
+2. **绝不推送/合并到 Gitee `master`，绝不修改 `master/latest.json`，绝不运行 `publish_gitee.ps1`**（日常通过 `autopilot_exec.ps1 -Op fast-push -Branch dev` 推送研发主干 `dev`；仅筹备发布候选时用 `v<ver>-rc`）；绝不泄露 `gitee_config.json` 令牌。
+3. **绝不覆写人类本机 Steam 游戏目录**（无人值守严禁直接运行 `deploy.ps1`；统一使用 `verify-only` + `sync-dualtest` 或带 `-NoGameSync` 的脚本在 `F:\DumpsterGangTools\DualTest` 隔离镜像中测试）。
+4. **绝不违反 UE4SS/引擎红线**：
+   - 禁 `LoopAsync` 主循环（`dualtest.lua` 外）；禁 `FindAllOf("Actor")`、`IsHoldingThrowableItem_Int`、`SpawnThrowItem`、`LineTraceSingle`；禁周期反射扫描 `BP_PhysicsItem_C` / `BP_InteractionPrompt_C`；
+   - 禁胶囊守卫循环 `K2_SetActorLocation`；禁服务端改远程 `driverPawn` 旋转；禁写入 AI `TargetActor`；保留 Host-First 握手；禁宽泛子串扫描改属性；禁每帧无条件覆写 `SpringArm.TargetArmLength` / `SocketOffset`。
+5. **配置开关与实验默认关闭**：
+   - 每个新功能/修复必须带 `config.lua` 独立开关，不得删除已验证功能来掩盖问题；
+   - **今后所有未经人类试玩批准的实验性新玩法/机制，其 `config.lua` 总开关默认必须为 `false`**（自动化测试在测试中临时启用验证），待人类试玩认可后再将默认值改为 `true`。
+6. **协议号分级管理（`config.protocolVersion`）**：
+   - 仅改单端逻辑、UI、日志或纯服务端内部实现时，保持 `protocolVersion` 不变；
+   - **凡新增/修改 `netbridge` 技能码、`OC_ExterminatorAlert` 信号契约、`MC_PlayMontageAnimation` 魔数，或任何需要主客双端配合的状态机逻辑，必须递增 `protocolVersion`（+1，范围 `1..359`）**。
+7. **绝不误杀用户 Steam 游戏进程**：仅允许按路径过滤清理 `F:\DumpsterGangTools\DualTest` 镜像进程；检测到 `STEAM_GAME_RUNNING=true` 时严禁启动双开镜像，仅做只读调研/方案设计或记录跳过。
+8. **独立 3 次 PASS 与防自欺验收**：
+   - 新功能或修复对应的**同一核心回归用例必须执行 3 次独立验证 PASS**（3 次独立轮次/对局重启，严禁用不同场景各跑 1 次冒充“3 次 PASS”）；
+   - **严禁通过放宽断言、改正则或跳过检查来让失败的测试变绿**；
+   - 必须满足 `HostLuaErr=0 / ClientLuaErr=0 / DMP=0`、`[VersionCheck]` 一致，视觉/UI 改动必须经 `read_file` 肉眼审阅实机 `Shot ShowUI` / `HighResShot` 截图确认无陷地/穿模/悬空；
+   - 同一问题连续 3 轮未攻克则移入 `BLOCKED` 换题。
+
+### 2.3 独立审查、异常告警与文档纪律
+- **定期独立审查**：每累计 **3 个版本**（或涉及协议号变更/跨模块重构时）强制插播 1 轮独立 Codex `-Mode Review`，专项审跨模块耦合、协议兼容性与测试断言有效性（核查是否改测试凑通过）。
+- **静默失败与连续异常告警**：`SKIP_BUSY` / `READONLY` / `FAIL` 轮次也必须在 `AUTOPILOT_BACKLOG.md` 的 `LAST_RUN_LOG` 追加一行简明记录；**连续 3 轮 SKIP 或 FAIL 时停止空转，并在汇报开头显式向人类告警**。
+- **文档瘦身与文风**：
+  - `tests/ITERATION_LOG.md` 每条限 **10 行以内**，超过 10 条将旧条目归档到 `tests/archive/`；
+  - `HANDOFF.md` 只保留当前状态，不堆叠版本流水账；
+  - `PLAYTEST_RECOMMENDATIONS` 只保留最新 **1–2 条**，标明试玩状态（`待试玩` / `已试玩`）；
+  - 全文禁用“强推”“100%”“圆满收官”等营销形容词，以客观事实与数据陈述。
 
 ---
 
-## 3. 高效并行流水线与时间盒执行流程（准连续 `*/20` + PC1/PC2 协同）
+## 3. 单轮执行流程（`*/20` 检查调度 + 50 分钟时间盒）
 
-PowerShell 环境为 **Windows PowerShell 5.1**（严禁 `&&` / `||`，改用 `;` 并检查 `$LASTEXITCODE`；执行脚本加 `-NoProfile -ExecutionPolicy Bypass`）。
-触发频率已升级为 **每 20 分钟检查一次（`*/20 * * * *`）**：有活跃锁时新触发 3 秒静默退出零浪费；上轮一旦收工，0~19 分钟内无缝接下一棒！单轮不强行腰斩 95% 尾声，但须在 **50 分钟内**收尾封存或交接（防止超过 90 分钟锁超时）。
+Shell 为 **Windows PowerShell 5.1**（禁用 `&&`/`||`，用 `;` 与 `$LASTEXITCODE`；执行脚本加 `-NoProfile -ExecutionPolicy Bypass`）。所有调度统一经白名单入口 `tests\autopilot\autopilot_exec.ps1`：
+- `-Op guard -Action status|acquire|release|verify-only|sync-dualtest`
+- `-Op pc2-qa-check`
+- `-Op codex -Mode Write|Review -ReasoningEffort medium|high -BriefFile ... -AllowedFiles ...`
+- `-Op run-test -Script verify_xxx.ps1`（实机双开须经 `tests\pc2_qa_node\pc2_hidden_desktop_run.ps1` 在隐藏桌面运行，不抢前台）
+- `-Op fast-push -Branch dev -Message '...'`（非版本发版提交加 `-Tag none`）
+- `-Op search-fmodel -Pattern ...`
 
-### Step 0：开局门禁与 PC2 重测反馈检查（必须最先执行）
-> **无人值守命令规范**：所有命令统一走零空格白名单调度器 `powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\Administrator\Documents\deepseek-harness\default-workspace\DGExterminatorPlay\tests\autopilot\autopilot_exec.ps1`：
-> - `-Op guard -Action status|acquire|release|verify-only|sync-dualtest`
-> - `-Op pc2-qa-check`（1 秒拉取 PC2 3090 专职测试台回传到 `qa-reports` 分支的最新验收单）
-> - `-Op codex -Mode Write|Review -ReasoningEffort medium|high -BriefFile ... -AllowedFiles ...`
-> - `-Op run-test -Script verify_xxx.ps1`
-> - `-Op fast-push -Branch dev -Message 'v<ver>: ...'`（Git 3 秒单提交原子推送到统一开发主干 `dev`，自动打 `v<ver>-beta` Tag 并携带完整 `Scripts/` + `tests/` 供 PC2 3090 复测；不再制造孤儿 `v*-test` 分支）
-> - `-Op search-fmodel -Pattern ...`
+### Step 0：开局门禁与 PC2 反馈检查
+1. 执行 `autopilot_exec.ps1 -Op guard -Action status`。
+   - 若 `RECOMMENDED_MODE=SKIP_BUSY`：在 `AUTOPILOT_BACKLOG.md` 的 `LAST_RUN_LOG` 写一行 `SKIP_BUSY` 记录；检查是否已连续 3 轮 SKIP/FAIL（若是则显式告警），随后退出本轮。
+2. 执行 `autopilot_exec.ps1 -Op guard -Action acquire -TaskName <任务短名>`；无论成功或失败，结束前**必须**执行 `-Op guard -Action release`。
+3. 执行 `autopilot_exec.ps1 -Op pc2-qa-check`：若 PC2 3090 对某版本报 `VERDICT=FAIL`，立即置为本轮最高优先级。
 
-1. 运行 `autopilot_exec.ps1 -Op guard -Action status`。若 `RECOMMENDED_MODE=SKIP_BUSY`（已有活跃锁、Codex 正在跑、DualTest 正在跑、或 5 分钟内有并发脚本改动），**立即无害退出本轮**。
-2. 运行 `autopilot_exec.ps1 -Op guard -Action acquire -TaskName <任务短名>` 获取锁；无论结果如何，结束前**必须**运行 `-Op guard -Action release` 释放锁！
-3. 运行 `autopilot_exec.ps1 -Op pc2-qa-check`：若 PC2 3090 重测对某个 `v*-test` 报了 `VERDICT=FAIL`，**立即将修复该回归置为本轮最高优先级 P1**！若 PC2 报 `PASS`，可在 `PLAYTEST_RECOMMENDATIONS` 标注「PC1+PC2 3090 双认证」。
+### Step 1：读状态板与核验人工闸门
+- 读取 `tests\autopilot\AUTOPILOT_BACKLOG.md`、`HANDOFF.md`、`tests\ITERATION_LOG.md`（尾部最新 2 条）。
+- 检查「人工试玩闸门」与「距离上次独立 Codex Review 的版本数」：
+  - 若闸门处于 `PAUSED_FOR_PLAYTEST`：仅可处理 PC2/人类反馈 Bug、债务轮或独立 Review，禁止开启新功能。
+  - 若距上次独立 Review 已满 3 个版本：本轮强制执行独立 Codex `-Mode Review`。
+- 优先级：PC2/人类 Bug > 到期独立 Review > `CURRENT_TASK` > 债务轮（闸门期）/ `ROADMAP_POOL`（闸门开放期）。
 
-### Step 1：读状态板与最新基线（第 1–3 分钟）
-- 读取 `tests\autopilot\AUTOPILOT_BACKLOG.md`、`HANDOFF.md`（头部与当前状态）、`tests\ITERATION_LOG.md`（尾部最新 2 条）。
-- 优先处理：PC2 报回的 `FAIL` 回归 > `CURRENT_TASK` 未完阶段 > `ROADMAP_POOL` 下一最高价值里程碑。
-
-### Step 2：高效双线并行执行（目标单轮 16–25 分钟闭环）
-- **阶段 A（精准调研与设计，3–5 分钟）**：查 FModel / `CXXHeaderDump`，确认所有类名/函数/属性签名；写出精确行号锚点与改动范围的 Codex 简报。跨多图/多蓝图调研时可并行启动只读 `research` 子代理。
-- **阶段 B（Codex 编码 + 主会话并行流水线，4–6 分钟）**：
-  - **分级选推理档位**：独立新模块、UI/HUD、配置开关、常规技能用 `-ReasoningEffort medium`（快 40–50%）；仅底层网络同步、多状态机重构或疑难根因修复用 `high`。
-  - **严禁干等 Codex**：启动 `-Op codex`（后台任务）期间，Antigravity 主会话**并行完成**：
-    1. 编写/更新本轮专项测试 `tests\verify_vXXX_*.ps1` 与 `tests\DualAutoQA\Scripts\main.lua` 探针（不碰 `Scripts\*.lua`，零冲突！）；
-    2. 顺手用只读方式预研**下一里程碑**的 FModel 蓝图，把关键函数签名写进 `AUTOPILOT_BACKLOG.md` 备忘，让下一轮直接起飞！
-  - Codex 完成后逐行审计变更并执行 `-Op guard -Action verify-only` 静态校验。
-- **阶段 C（分层高速验证，不降红线，5–8 分钟）**：仅当 `STEAM_GAME_RUNNING=false` 且 `STEAM_CLIENT_RUNNING=true` 时运行：
-  1. **本轮新功能/修复连续 3 次 PASS**：把 3 轮专项断言写进**单次双开启动进程内的 3 轮循环**（约 60–90 秒完成 3 次 PASS，避免 3 次冷启动 UE5）；
-  2. **既有核心防回归**：常规功能版本跑 **1 遍** `-NoGameSync` 黄金烟雾（`run_v1_golden_smoke.ps1`，约 2.5 分钟验证 14 核心场景 + 双端 `CompatCheck` + `9Z_SteamDirUntouched`）；仅在**底层网络/物理/换图核心大改、或每累计 3 个小版本打 RC 前**在 PC1 跑 3× 黄金烟雾 + 120ms 60Hz（重型 120ms / 1v3 / 全图压测优先交由 PC2 3090 异步接力！）；
-  3. 必须确认 `HostLuaErr=0 / ClientLuaErr=0 / DMP=0`、`[VersionCheck]` 一致，并用 `read_file` 肉眼审阅实机 `HighResShot` 截图确认 0 陷地/穿模/悬空。
-- **阶段 D（3 秒原子封存到 `dev` + Tag，1–2 分钟）**：全绿通过后，用 `autopilot_exec.ps1 -Op fast-push -Branch dev -Message 'v<ver>: ...'` 一键推送（单原子提交到 `dev` + 自动打 `v<ver>-beta` Tag，自动同步完整 `Scripts/` + `tests/` 供 PC2 3090 拉取复测）；追加 `tests\ITERATION_LOG.md`、更新 `HANDOFF.md` 与 `AUTOPILOT_BACKLOG.md`（值得人类上手体验的里程碑写入 `PLAYTEST_RECOMMENDATIONS`）。
+### Step 2：调研 → Codex 编码 → 审计 → 独立 3× 验证
+1. **调研与简报**：查 FModel / `CXXHeaderDump` 确认签名与行号，明确是否触发协议号 +1 及实验开关默认 `false`。
+2. **Codex 派单**：独立模块/UI/开关用 `-ReasoningEffort medium`，底层网络/状态机/复杂重构用 `high`。编码期间可并行编写专项验证脚本（不碰 `Scripts\*.lua`）。
+3. **代码审计与静态校验**：逐行审计 Codex 改动，执行 `-Op guard -Action verify-only` 确认全部脚本 0 语法/BOM/禁调问题。
+4. **独立 3 次实机验证**（仅当 `STEAM_GAME_RUNNING=false` 且 `STEAM_CLIENT_RUNNING=true`）：
+   - 在隐藏桌面运行专项验证，确保**同一核心用例连续 3 次独立 PASS**，且 `HostLuaErr=0 / ClientLuaErr=0 / DMP=0`、`[VersionCheck]` 一致、`9Z_SteamDirUntouched` PASS；
+   - 常规修复/功能需至少附 1 遍 `-NoGameSync` 黄金烟雾（底层网络/物理/换图大改或 RC 前跑 3 遍）；
+   - 视觉/UI 改动必用 `read_file` 肉眼审阅 `Shot ShowUI` / `HighResShot` 截图。
+5. **封存推送**：全项通过后，通过 `-Op fast-push -Branch dev` 推送，按 2.3 节简洁格式更新 `ITERATION_LOG.md`（`<=10` 行）、`HANDOFF.md`（仅改变动事实）与 `AUTOPILOT_BACKLOG.md`。
 
 ### Step 3：收尾与解锁
-1. 更新 `tests\autopilot\AUTOPILOT_BACKLOG.md`（`CURRENT_TASK`、`LAST_RUN_LOG`、`COMPLETED_CHECKPOINTS`、`PLAYTEST_RECOMMENDATIONS`）。
-2. 运行 `autopilot_exec.ps1 -Op guard -Action release` 释放锁。
-3. 输出简洁明了的中文轮次总结（本轮产出、测试证据、分支 SHA、耗时与下一轮计划）。
+1. 更新 `AUTOPILOT_BACKLOG.md`（`CURRENT_TASK`、`LAST_RUN_LOG`、必要时更新 `PLAYTEST_RECOMMENDATIONS` 与审查计数）。
+2. 执行 `autopilot_exec.ps1 -Op guard -Action release` 释放锁。
+3. 输出简洁客观的中文轮次总结（改动、证据、分支 SHA、下一步；如连续 3 轮 SKIP/FAIL 则在首行告警）。
