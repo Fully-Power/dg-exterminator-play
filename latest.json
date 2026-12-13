@@ -1,10 +1,10 @@
 {
-    "version":  "1.3.7",
-    "updatedAt":  "2026-12-13 18:54:48",
-    "changelog":  "v1.3.7（协议 113）请房主和所有队友一起更新并重启游戏。修复雪地学校陷地、投掷偏差、镜头偏移及四人局加速。左键抓捕，Shift 踢击，Q 捡取，右键投掷，F 手电，R 暴怒，C 布夹，V 表情，F1 查看键位。取消灭杀员冲刺，扑脸后 1.5 秒可挣脱，靠近铁笼 2.5 米内保持 1.5 秒完成关押，部分地图新增开局休眠保护。",
+    "version":  "1.3.8",
+    "updatedAt":  "2026-12-13 21:20:51",
+    "changelog":  "修复投掷后快速拾取的崩溃风险，跳过协作任务轮胎。秘密基地 01 新增守笼警告、减速和禁抓，救出后 5 秒免抓，主动攻击解除。调整两扇协作门人数，同层玩家笼 6 米内禁止布夹。联机协议 114，请房主和所有客机一起更新。",
     "scriptsPath":  "dist/scripts_latest.zip",
-    "scriptsSha256":  "6DFC015AF23B97745D3CE89BBD85B1FD873A1EF0F158187119A6FB17A3C0D964",
-    "scriptsSizeBytes":  243034,
+    "scriptsSha256":  "315BCAE1FDB9255065FA203E82DC59FBF7FE4C7979F0E90999ED69CFDC2C2B9E",
+    "scriptsSizeBytes":  247896,
     "baseMode":  "chunks",
     "baseUrl":  "",
     "baseParts":  [
